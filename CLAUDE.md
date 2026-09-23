@@ -99,6 +99,37 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   `test/path_router_spec.nim`
 - `file_list.nim` generates relative file paths from source directory with glob filtering
 
+**HTML post-processing** (`src/types/html/`):
+- `document.nim` - `tokenize` holds a rendered page as a flat array of
+  spans into the rendered buffer, with a parent index per token. Edits
+  are marks, not rewrites: a pass sets `dropped`, parks an `override`
+  beside a span, or inserts markup, and `serialize` walks the document
+  once. An untouched page round-trips byte for byte.
+  `serialize(minify = true)` also collapses whitespace in the same walk
+- Not a tree on purpose: Nim's `htmlparser` cannot round-trip a page
+  (it drops the doctype, reorders attributes and escapes script), and a
+  DOM allocates per element. A flat array gives ancestor queries as
+  integer hops and serializes byte for byte
+- A document is a small forest of **parts**: the page is part 0 and
+  every insertion is a part of its own, tokenized once when it was
+  handed over. So a later pass sees what an earlier one added — the URL
+  hasher rewrites a `srcset` another pass just wrote — and passes
+  compose in any order. A part's roots know which element they hang
+  under, so `parent_of` crosses the seam
+- An address is therefore a `Node` (part plus index), not an index, and
+  nothing a pass does moves one: a `Node` stays good for the life of the
+  document. `ordered` / `nodes` is the one definition of document order,
+  which both traversal and serializing read from
+- `insert` grows `tags_present` / `attrs_present` by what arrived. It
+  has to: those sets are what every bail-out tests, so leaving them
+  alone would make a pass skip the page before reaching the part
+- `tags.nim`, `attrs.nim` - the vocabularies, resolved to an enum at
+  parse time through a compile-time hash table, so later questions are
+  set membership tests. `VoidTags` is load-bearing: an element with no
+  end tag must never join the open-element stack, or the parent chain is
+  wrong for the rest of the page
+- Nothing in the build pipeline uses any of this yet
+
 **File Watcher** (`src/fswatch.nim`):
 - Native implementation using platform-specific APIs (FSEvent on macOS, inotify on Linux)
 - No external fswatch dependency required
