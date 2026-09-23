@@ -138,6 +138,13 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   pseudo-classes need three more fields on a token — see
   `html-selectors.md`, which is the reference to update when adding to
   the syntax
+- `picture_sources.nim` - the worked example of a pass: find every
+  `picture > img`, derive a URL per format from the img's `src` or
+  `srcset`, and insert a `<source>` for each in front of the img. The
+  caller says which derived files exist; the img is never touched, so a
+  page whose derived files never turned up still renders. What it
+  inserts is ordinary document, so the URL hasher reaches it whichever
+  order the two run in
 - Nothing in the build pipeline uses any of this yet
 
 **File Watcher** (`src/fswatch.nim`):
