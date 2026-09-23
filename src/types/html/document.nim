@@ -75,6 +75,24 @@ proc span_eq(source: string, start, length: int, lit: string): bool {.inline.} =
   length == lit.len and (length == 0 or
     equalMem(unsafeAddr source[start], unsafeAddr lit[0], length))
 
+proc find_raw_close(src: string, start: int, name: string): int =
+  ## Where a raw text element's own end tag begins, or -1 for a page that
+  ## never closes it. Matched without regard to case, like every other
+  ## name: a lowercase-only search walks straight past `</SCRIPT>` and
+  ## takes the rest of the page for script. The name also has to end
+  ## where a tag name may end, so `</scriptish>` inside a string does not
+  ## close the script that holds it.
+  var i = start
+  while true:
+    let lt = src.find('<', i)
+    if lt < 0: return -1
+    let after = lt + 2 + name.len
+    if lt + 1 < src.len and src[lt + 1] == '/' and after <= src.len and
+       span_eq_ci(src, lt + 2, name.len, name) and
+       (after == src.len or src[after] in Whitespace or src[after] in {'>', '/'}):
+      return lt
+    i = lt + 1
+
 # ------------------------------------------------------------------- parse
 
 proc tokenize*(src: string): Document =
@@ -197,7 +215,7 @@ proc tokenize*(src: string): Document =
 
     if tag in RawTextTags:
       let
-        close = src.find("</" & tag_name_of[tag], i)
+        close = find_raw_close(src, i, tag_name_of[tag])
         stop = if close < 0: src.len else: close
       if stop > i:
         result.tokens.add Token(kind: tkRaw, start: i.int32,
@@ -385,6 +403,30 @@ when isMainModule:
         if t.kind == tkOpen and t.tag == tagP: p_index = i
       check p_index >= 0
       check doc.tokens[p_index].parent == -1
+
+    test "an uppercase end tag still closes a raw text element":
+      # A name resolves without regard to case everywhere else, so a
+      # lowercase-only search for the close was the one place that did
+      # not: it found nothing and the rest of the page became script.
+      let src = "<SCRIPT>x = 1;</SCRIPT><p>after</p>"
+      let doc = tokenize(src)
+      check doc.tokens[1].kind == tkRaw
+      check doc.tokens[2].kind == tkClose
+      check doc.tokens[2].tag == tagScript
+      check doc.find_tag(tagP).len == 1
+      check doc.serialize == src
+
+    test "a longer name that merely starts the same is not the end tag":
+      let src = "<script>var s = \"</scriptish>\";</script><p>after</p>"
+      let doc = tokenize(src)
+      check doc.tokens[1].kind == tkRaw
+      check doc.find_tag(tagP).len == 1
+      check doc.serialize == src
+
+    test "a raw text element nobody closed ends at the end of the page":
+      let doc = tokenize("<p>a</p><style>.k { color: red }")
+      check doc.tokens[^1].kind == tkRaw
+      check doc.serialize == "<p>a</p><style>.k { color: red }"
 
     test "script content is not markup":
       let src = "<script>if (1 < 2) { x('<b>'); }</script>"
