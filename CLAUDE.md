@@ -128,6 +128,16 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   set membership tests. `VoidTags` is load-bearing: an element with no
   end tag must never join the open-element stack, or the parent chain is
   wrong for the rest of the page
+- `selector.nim` - CSS selectors over that forest, compiled once and run
+  per page. Type, `*`, id, class, attribute (all six operators),
+  compounds, grouping, descendant, child and `:not()`. Matching is right
+  to left and allocates nothing; a selector whose tags or attributes the
+  page lacks reads no tokens at all. The combinators walk `parent_of`,
+  so an element a pass inserted matches `picture > source` exactly as
+  one the template wrote does. Sibling combinators and the structural
+  pseudo-classes need three more fields on a token — see
+  `html-selectors.md`, which is the reference to update when adding to
+  the syntax
 - Nothing in the build pipeline uses any of this yet
 
 **File Watcher** (`src/fswatch.nim`):
