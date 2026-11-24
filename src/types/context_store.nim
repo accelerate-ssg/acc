@@ -121,6 +121,21 @@ proc bindPath*(ctx: ContextStore, keys: openArray[string], node: NodeId) =
     ctx.arena.retireSubtree(previous)
   ctx.arena.objSet(target, keys[^1], node)
 
+proc unbindPath*(ctx: ContextStore, keys: openArray[string]) =
+  ## Remove the last key of a plain key path, retiring what was bound
+  ## there. A path that does not exist is left alone.
+  assert keys.len > 0, "unbindPath needs at least one key"
+  var target = ctx.root
+  for i in 0 .. keys.len - 2:
+    target = ctx.arena.objGet(target, keys[i])
+    if target == InvalidNodeId or ctx.arena.kind(target) != nkObject:
+      return
+  let previous = ctx.arena.objGet(target, keys[^1])
+  if previous == InvalidNodeId:
+    return
+  ctx.arena.retireSubtree(previous)
+  discard ctx.arena.objDelete(target, keys[^1])
+
 proc setPlainPath*(ctx: ContextStore, keys: openArray[string], value: JsonNode) =
   ## Port of std/json's `{}=`: plain keys, missing intermediates become
   ## objects, the last key is assigned.

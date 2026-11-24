@@ -609,6 +609,29 @@ suite "ContextStore - rebinds retire old subtrees":
     store.untrack()
 
     discard store.track("@load site.yaml")
-    store.bindPath(["site"], store.arena.newNull())
+    store.unbindPath(["site"])
     store.untrack()
     check reader in store.arena.invalidatedBy(store.consumer("@load site.yaml"))
+
+  test "unloading a file in a directory removes its key":
+    let store = newContextStore()
+    store.mergePath(["posts", "a"], %*{"title": "A"})
+    store.mergePath(["posts", "b"], %*{"title": "B"})
+    let posts = store.lookupPath(["posts"])
+    let lister = store.track("@page index.html")
+    for key, value in store.arena.objPairs(posts): discard
+    store.untrack()
+
+    discard store.track("@load posts/b.yaml")
+    store.unbindPath(["posts", "b"])
+    store.untrack()
+    check store.lookupPath(["posts", "b"]) == InvalidNodeId
+    check store.getPath(["posts"]) == %*{"a": {"title": "A"}}
+    check lister in store.arena.invalidatedBy(store.consumer("@load posts/b.yaml"))
+
+  test "unbinding a path that does not exist changes nothing":
+    let store = newContextStore()
+    store.mergePath(["posts", "a"], %*{"title": "A"})
+    store.unbindPath(["posts", "missing"])
+    store.unbindPath(["nothing", "here"])
+    check store.getPath(["posts"]) == %*{"a": {"title": "A"}}
