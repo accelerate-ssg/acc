@@ -112,14 +112,20 @@ proc gitChangeSet*(cfg: Config, since: string = "HEAD"): ChangeSet =
       if path.len > 0:
         result.changed.add(root / path)
 
-proc mtimeChangeSet*(cfg: Config, since: Time): ChangeSet =
-  ## Files under src and content modified after `since`. Removals cannot
-  ## be seen this way — a manifest from persisted state will carry them.
+proc mtimeChangeSet*(cfg: Config, since: Time,
+                     loaded_content: seq[string] = @[]): ChangeSet =
+  ## Files under src and content modified after `since`, and the content
+  ## files the previous build loaded that no longer exist. A timestamp scan
+  ## only finds files that do, so the removals come from `loaded_content`;
+  ## removed templates are found by the route-set diff instead.
   for dir in [cfg.directories.src, cfg.directories.content]:
     if dir != "" and dir.dirExists:
       for path in walkDirRec(dir):
         if path.getLastModificationTime > since:
           result.changed.add(path)
+  for path in loaded_content:
+    if not path.fileExists:
+      result.removed.add(path)
 
 proc classify*(cfg: Config, change_set: ChangeSet): BuildDecision =
   ## Decide what a change set means. Template and content changes are

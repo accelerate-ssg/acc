@@ -122,16 +122,13 @@ proc run*(step: Step) =
       notice "Parsing: ", file
       stack.parse(content_dir / file, file)
 
-proc unload*(absolute_path: string) =
-  ## A content file was removed: remove its key, under its own loader
-  ## consumer, so everything that read it or listed its siblings
-  ## invalidates exactly like a change would, and a collection paged over
-  ## no longer has an entry for it. The path is resolved the way run()
-  ## would have loaded it, including any configured context_path_prefix.
+proc loaded_key(absolute_path: string): seq[string] =
+  ## The key a content file is loaded at, resolved the way run() loads it,
+  ## including any configured context_path_prefix. Empty for a path outside
+  ## the content directory.
   let content_dir = state.config.directories.content
   if content_dir == "" or not absolute_path.isRelativeTo(content_dir):
     return
-  let relative_path = absolute_path.relative_to(content_dir)
 
   var prefix = ""
   for workflow in state.config.workflows:
@@ -141,14 +138,31 @@ proc unload*(absolute_path: string) =
 
   var stack = newKeyStack()
   stack.add_dotted_path(prefix)
-  stack.add_file_path(relative_path)
+  stack.add_file_path(absolute_path.relative_to(content_dir))
+  stack.atoms
 
-  if state.context.lookupPath(stack.atoms) == InvalidNodeId:
+proc loaded_content*(): seq[string] =
+  ## The content files bound in the context, as absolute paths: every file
+  ## a build loaded that has not been unloaded since.
+  for label in state.context.consumer_names:
+    if label.startsWith("@load "):
+      let key = loaded_key(label[6 .. ^1])
+      if key.len > 0 and state.context.lookupPath(key) != InvalidNodeId:
+        result.add(label[6 .. ^1])
+
+proc unload*(absolute_path: string) =
+  ## A content file was removed: remove its key, under its own loader
+  ## consumer, so everything that read it or listed its siblings
+  ## invalidates exactly like a change would, and a collection paged over
+  ## no longer has an entry for it.
+  let key = loaded_key(absolute_path)
+  if key.len == 0 or state.context.lookupPath(key) == InvalidNodeId:
     return
 
-  notice "Unloading removed content: ", relative_path
+  notice "Unloading removed content: ",
+    absolute_path.relative_to(state.config.directories.content)
   discard state.context.track("@load " & absolute_path)
   try:
-    state.context.unbindPath(stack.atoms)
+    state.context.unbindPath(key)
   finally:
     state.context.untrack()

@@ -90,7 +90,7 @@ proc main() =
       if cached_stamp.isNone:
         error "--using=mtime compares against a cached previous build, and there is none yet."
         quit(1)
-      state.build(mtimeChangeSet(state.config, cached_stamp.get))
+      state.build(mtimeChangeSet(state.config, cached_stamp.get, loaded_content()))
     else:
       error "Unknown change strategy: ", state.config.changeStrategy,
         " (expected full, git or mtime)"

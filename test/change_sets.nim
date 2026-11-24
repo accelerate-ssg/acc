@@ -105,6 +105,15 @@ suite "Change sets - mtime strategy":
     check (root / "src" / "index.mustache") in cs.changed
     check not cs.changed.anyIt(it.endsWith("about.mustache"))
 
+  test "loaded content files that are gone are reported as removed":
+    let root = scratchRepo()
+    let stamp = getTime()
+    removeFile(root / "content" / "site.yaml")
+    let loaded = @[root / "content" / "site.yaml"]
+    let cs = mtimeChangeSet(siteConfig(root), stamp, loaded)
+    check cs.removed == loaded
+    check mtimeChangeSet(siteConfig(root), stamp).removed.len == 0
+
 suite "Change sets - classifier":
   let root = scratchRepo()
   let cfg = siteConfig(root)

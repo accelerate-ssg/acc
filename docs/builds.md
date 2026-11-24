@@ -74,9 +74,12 @@ change to `acc.yaml` goes unnoticed under it.
 previous build's, which is stored there, so `--using=mtime --no-cache`
 reports that there is no baseline yet and exits without building.
 
-It also cannot see deletions on its own, since a timestamp scan only finds
-files that still exist, so removals come from the previous build's record.
-Use `--using=git` where removals matter; it reports them directly.
+A timestamp scan only finds files that still exist, so `mtime` takes
+removals from the cache instead: a content file the previous build loaded
+that is gone now counts as removed, and so does a template whose pages the
+previous build produced. The cache stores whole seconds, so a file saved in
+the second before a build may be counted as changed once more on the next
+one.
 
 ### What a change renders
 
