@@ -123,10 +123,11 @@ proc run*(step: Step) =
       stack.parse(content_dir / file, file)
 
 proc unload*(absolute_path: string) =
-  ## A content file was removed: bind null where it was loaded, under its
-  ## own loader consumer, so everything that read it invalidates exactly
-  ## like a change would. The path is resolved the way run() would have
-  ## loaded it, including any configured context_path_prefix.
+  ## A content file was removed: remove its key, under its own loader
+  ## consumer, so everything that read it or listed its siblings
+  ## invalidates exactly like a change would, and a collection paged over
+  ## no longer has an entry for it. The path is resolved the way run()
+  ## would have loaded it, including any configured context_path_prefix.
   let content_dir = state.config.directories.content
   if content_dir == "" or not absolute_path.isRelativeTo(content_dir):
     return
@@ -148,6 +149,6 @@ proc unload*(absolute_path: string) =
   notice "Unloading removed content: ", relative_path
   discard state.context.track("@load " & absolute_path)
   try:
-    state.context.bindPath(stack.atoms, state.context.arena.newNull())
+    state.context.unbindPath(stack.atoms)
   finally:
     state.context.untrack()

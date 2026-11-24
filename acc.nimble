@@ -27,7 +27,7 @@ requires "ws >= 0.5.0"           # dev server live reload
 # see the paths in src/nim.cfg.
 
 # The build context store.
-requires "https://github.com/accelerate-ssg/arena.git#v0.1.1"
+requires "https://github.com/accelerate-ssg/arena.git#v0.1.2"
 
 # The template engine: one bytecode VM with per-language frontends, backing
 # both the @liquid and @mustache modules.

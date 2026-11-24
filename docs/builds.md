@@ -89,6 +89,7 @@ This applies to `--using=git`, `--using=mtime` and the rebuilds of
 | A content file | The pages that read the data that changed in it |
 | A new entry in a collection | The new page, and the pages that read the collection, such as an index that lists it |
 | An entry removed from a list | The pages that read the list; the entry's page is deleted from `destination` |
+| A removed content file | The pages that read it; when it was an entry of a [directory collection](content.md#a-directory-as-a-collection), its page is deleted from `destination` |
 | A removed template | Nothing; its pages are deleted from `destination` |
 | A partial, `acc.yaml`, or any other file in the site, where the strategy sees it | Everything |
 
