@@ -148,12 +148,13 @@ Render templates from `src` into `destination`, one HTML file per page.
 
 | Option | Engine | Default | |
 |---|---|---|---|
-| `glob` | both | `*.liquid`, `*.mustache` | Relative to `src` |
+| `glob` | both | `**/*.liquid`, `**/*.mustache` | Relative to `src` |
 | `partial_directories` | both | none | Directories partials are loaded from, relative to the site root |
 | `search_dirs` | Mustache | none | More partial directories, as one comma-separated string |
 
-The default glob only matches templates directly in `src`, so set it to
-`**/*.liquid` or `**/*.mustache` to render a whole tree.
+Without a `glob`, the step renders every template with its extension under
+`src`. Set one to render only part of the tree, such as `*.liquid` for the
+templates directly in `src`.
 
 A template step must be in a later workflow than the `@yaml` step whose
 content it pages over; [configuration](configuration.md#load-in-one-workflow-render-in-a-later-one)

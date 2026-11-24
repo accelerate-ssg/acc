@@ -38,7 +38,7 @@ proc load_partials(step: Step, config: Config): Table[string, string] =
 
 proc run(step: Step, state: State) =
   let
-    stepGlob = step.glob("*.mustache")
+    stepGlob = step.glob()
     src_dir = state.config.directories.src
     partials = load_partials(step, state.config)
 
