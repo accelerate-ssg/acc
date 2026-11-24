@@ -61,6 +61,7 @@ proc main() =
   # Register built-in template engines
   registerEngine("mustache", mustache_engine.plugin)
   registerEngine("liquid", liquid_engine.plugin)
+  applyEngineGlobs(state.config)
 
   # Register content loaders on the context's arena
   registerContentLoaders()

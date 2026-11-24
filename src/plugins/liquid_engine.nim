@@ -50,7 +50,7 @@ proc overlay_for(arena: Arena, nodes: seq[NodeId]): VMValue =
 
 proc run(step: Step, state: State) =
   let
-    stepGlob = step.glob("*.liquid")
+    stepGlob = step.glob()
     src_dir = state.config.directories.src
     partials = load_partials(step, state.config)
 
