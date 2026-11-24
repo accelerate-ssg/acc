@@ -87,8 +87,9 @@ This applies to `--using=git`, `--using=mtime` and the rebuilds of
 |---|---|
 | A template | Every page it produces |
 | A content file | The pages that read the data that changed in it |
-| A new entry in a collection | The new page |
-| A removed template, content file or entry | Nothing; the pages that no longer exist are deleted from `destination` |
+| A new entry in a collection | The new page, and the pages that read the collection, such as an index that lists it |
+| An entry removed from a list | The pages that read the list; the entry's page is deleted from `destination` |
+| A removed template | Nothing; its pages are deleted from `destination` |
 | A partial, `acc.yaml`, or any other file in the site, where the strategy sees it | Everything |
 
 A content change is narrowed to the values that actually changed, so
@@ -119,13 +120,16 @@ of which page read which data, the pages it produced, and its timestamp.
 ```
 
 Pass `--no-cache` to neither load nor save it. A build without the cache
-has no previous build to compare with, so it renders everything and deletes
-no stale pages or assets.
+has no previous build to compare with, so it deletes no stale pages or
+assets. A plain `acc build --no-cache` renders everything. With
+`--using=git` it renders everything only when content changed: a change
+to templates alone renders just their pages, and the rest of the site is
+not written.
 
 Because the cache carries the previous build's content, a template that only
 works when that content is already present can pass with the cache and fail
-without it. Before trusting a change to routing or workflows, run one build
-with `--no-cache`:
+without it. Before trusting a change to routing or workflows, and to produce
+a complete site from nothing, run a plain build with `--no-cache`:
 
 ```sh
 acc build --no-cache
