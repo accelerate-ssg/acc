@@ -1,4 +1,4 @@
-import std/[os, times, sets]
+import std/[os, times, sets, sequtils]
 import portable_path
 
 import logger
@@ -6,6 +6,7 @@ import logger
 import global_state
 import config
 import action/internal_functions/step_helpers
+import types/render_state/file_list
 
 when defined(macosx):
   proc clonefile(src, dst: cstring, flags: uint32): cint
@@ -28,6 +29,8 @@ proc run*(step: Step) =
     glob = step.glob()
     source_directory = state.config.directories.src
     destination_directory = state.config.directories.destination
+    blacklist = init_blacklist(source_directory, destination_directory,
+                               state.config.directories.config)
 
   # The assets that should exist after this step, whether or not it had to
   # write them. This is the route set the next build diffs against, which is
@@ -40,7 +43,8 @@ proc run*(step: Step) =
         relative_path = absolute_path.relative_to( source_directory )
         destination_path = destination_directory / relative_path
 
-    if relative_path.matches(glob):
+    if relative_path.matches(glob) and
+       not blacklist.anyIt(relative_path.matches(it)):
       present.incl(relative_path)
       state.routed_outputs.add((relative_path, relative_path))
       # Skip files already copied and unchanged since: same size and the
