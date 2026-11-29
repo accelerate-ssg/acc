@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-11-29
+
+### Added
+
+- `docs/` documents acc one topic per page: configuration, modules,
+  content, routing, templates and builds, each with examples built on a
+  test site. The README keeps the overview and links each page.
+
+### Changed
+
+- A script step that cannot run fails the build. A missing file, a file with
+  no runner for its extension, a `.nims` script (Nimscript steps are not
+  implemented yet) and an error raised inside the script were logged and the
+  build exited 0, so a site whose script generates content published without
+  it. `on_failure: continue` turns the failure into a warning, as for any
+  other step.
+- A step naming a module acc does not have, such as a misspelt `@yml`, fails
+  the build with `Unknown module: @yml`. It used to log an error, do nothing
+  and exit 0.
+- An `@liquid` or `@mustache` step without a `glob` renders every template
+  with its engine's extension under `src` (`**/*.liquid`, `**/*.mustache`).
+  It rendered nothing before: the engines fell back to a glob that routing
+  never saw, so no file reached them. `--show-me config` shows the glob a
+  step got.
+- Requires arena_context_store 0.1.2 and pitchfork 0.4.1.
+
+### Fixed
+
+- Deleting a content file from a directory removes its page. Unloading the
+  file bound null at its key, so the directory kept an entry for it: a
+  template paging over the directory went on writing an empty page for it on
+  every build until `acc clean`, and loops over the directory still met it.
+  The key is now removed, and pages listing the directory re-render without
+  it.
+- `--using=mtime` notices deleted content files. A timestamp scan only finds
+  files that exist, so a deleted file's data, its page and its place in
+  listings all stayed. A file the previous build loaded that is gone now
+  counts as removed, as under `--using=git`.
+- `@copy` skips a `destination` or config directory inside `src`, as template
+  discovery already did. With `destination: src/public` it copied the output
+  into itself, one level deeper on every build.
+- `--show-me files` lists every workflow a build runs, keyed by name. It
+  showed only the first workflow with steps, which in the usual setup is the
+  loading one, so no templates were listed.
+
 ## [0.2.5] - 2026-11-17
 
 ### Fixed
@@ -232,6 +277,7 @@ audited against this line; the outcome:
 - Static templates now correctly populate `item` from matching context key. For example, `about.mustache` will have `item` set to the value of `about` in the context, allowing `{{item.name}}` to work as expected. This restores behavior that was broken in 0.1.0.
 - Dynamic templates with object-based collections now correctly populate `item`. For example, `products/{products}.mustache` with context `{ "products": { "widget": { "name": "Widget" } } }` will have `item` set to the product object.
 
-[Unreleased]: https://github.com/accelerate-ssg/acc/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/accelerate-ssg/acc/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/accelerate-ssg/acc/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/accelerate-ssg/acc/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/accelerate-ssg/acc/compare/v0.2.3...v0.2.4
