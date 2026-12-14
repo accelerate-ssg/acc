@@ -35,9 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   needs it to build. The Markdown parser is the same one, matching with the
   `regex` package instead.
 - Building acc requires Nim 2.4.4.
-- Requires pitchfork at a commit after 0.4.1, which no longer uses pcre. It
-  also fixes a nested `else` ending its outer block, and `case` rendering its
-  `else` along with a matching `when`.
+- Requires pitchfork 0.4.2, which no longer uses pcre. It also fixes a
+  nested `else` ending its outer block, and `case` rendering its `else` along
+  with a matching `when`.
 
 ## [0.2.6] - 2026-11-29
 

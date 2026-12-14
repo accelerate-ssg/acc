@@ -37,5 +37,4 @@ requires "https://github.com/accelerate-ssg/arena.git#v0.1.2"
 
 # The template engine: one bytecode VM with per-language frontends, backing
 # both the @liquid and @mustache modules.
-# Pinned past v0.4.1, which still matches with std/re and so needs pcre.
-requires "https://github.com/accelerate-ssg/pitchfork.git#4a3ff1014fba17e7e393fdfa2d54fe778a98ef2c"
+requires "https://github.com/accelerate-ssg/pitchfork.git#v0.4.2"
