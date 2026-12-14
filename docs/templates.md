@@ -141,6 +141,34 @@ value for content explicitly:
 
 For a list, test its size: `{% if posts.size > 0 %}`.
 
+### git_object_id
+
+acc adds one filter of its own to Liquid. `git_object_id` takes a path and
+renders the first 7 characters of its git object id, for asset URLs that
+change only when the file does:
+
+```liquid
+<link rel="stylesheet" href="/css/main.css?v={{ "src/css/main.css" | git_object_id }}">
+```
+
+The id is the one `git rev-parse HEAD:src/css/main.css` prints: a file's
+blob id, or a directory's tree id. It identifies the content, not the commit
+that last changed it, so a shallow clone renders the same id as a full one.
+
+The path starts at the root of the repository, even when the site is in a
+subdirectory of it: `site/src/css/main.css` for a site in `site/`.
+
+| Path | Renders |
+|---|---|
+| A committed file or directory | its object id at `HEAD` |
+| A file with uncommitted edits | the id of the committed version |
+| A file that is not committed yet | nothing, with a warning |
+| A path that does not exist | the page fails |
+| Any path, when the site is not in a git repository | the page fails |
+
+A [selective build](builds.md) renders a page again when an id it
+reads has changed.
+
 ## Mustache
 
 **Empty values are false.** A section is skipped for a missing value,

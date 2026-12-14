@@ -39,7 +39,7 @@ type
     ## appeared or disappeared.
     previous_outputs*: seq[tuple[source: string, output: string]]
     ## Values derived from files rather than loaded from content — the
-    ## git_sha filter's shas, keyed by the file's absolute path. A detached
+    ## git_object_id filter's shas, keyed by the file's absolute path. A detached
     ## object, not bound under root, so templates and whole-context reads
     ## never see it; a page that reads an entry records the read like any
     ## other, which is what lets a changed file invalidate the page.

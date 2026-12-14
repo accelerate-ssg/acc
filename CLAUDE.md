@@ -122,7 +122,7 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   reserved — a content file that would bind one of them is warned about by the
   YAML loader, since the render pass overwrites it.
 - acc registers its own Liquid filters into pitchfork's shared filter registry:
-  `git_filter.nim` adds `git_sha` (a repository path's short object id at
+  `git_filter.nim` adds `git_object_id` (a repository path's short object id at
   `HEAD`, which shallow and full clones agree on). Its shas live in the arena,
   in `ContextStore.files` — an object detached from the context root, so no
   template or whole-context read sees it — each written by an `@file <path>`
