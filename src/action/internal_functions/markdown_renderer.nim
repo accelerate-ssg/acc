@@ -4,6 +4,7 @@ import config
 import logger
 import markdown
 import arena_context_store
+import action/internal_functions/plain_headings
 
 proc getExtraConfigStr(key: string, default: string): string =
   let step = state.current_step
@@ -58,6 +59,8 @@ proc for_each_matching_member(node: JsonNode, callback: proc, current_dotted_pat
     callback_if_matches(current_dotted_path, content)
 
 proc run*(step: Step) =
+  let markdown_config = plainHeadingConfig()
+
   # Walk a snapshot: writes through state{path} replace nodes in the
   # arena, and the walk keeps visiting the pre-write values, exactly as
   # the live-tree walk did (replaced nodes were never revisited).
@@ -70,7 +73,7 @@ proc run*(step: Step) =
   try:
     state.context.toJson.for_each_matching_member(
       proc (path, content: string) =
-        let html = markdown(content)
+        let html = markdown(content, markdown_config)
         state{path} = newJString(html)
     )
   finally:

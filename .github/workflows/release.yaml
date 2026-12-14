@@ -44,87 +44,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ matrix.os }}-nimble-
 
-      - name: Cache Homebrew (macOS)
-        if: startsWith(matrix.os, 'macos')
-        uses: actions/cache@v4
-        with:
-          path: ~/Library/Caches/Homebrew
-          key: ${{ runner.os }}-${{ matrix.os }}-homebrew
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.os }}-homebrew-
-
       - name: Set up Nim
         uses: jiro4989/setup-nim-action@v2
         with:
-          nim-version: "2.0.6"
-
-      - name: Install dependencies (macOS)
-        if: startsWith(matrix.os, 'macos')
-        run: |
-          brew update
-          brew install pcre
-
-      # Resolved once, and the job fails here if the static library is
-      # absent. Linking -lpcre instead would bake an absolute Homebrew path
-      # into the binary, which is worse than the dlopen it replaces: it would
-      # not start at all off the build machine.
-      - name: Locate the static pcre (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          PCRE_A="$(pcre-config --prefix)/lib/libpcre.a"
-          if [ ! -f "$PCRE_A" ]; then
-            echo "No static libpcre at: $PCRE_A"
-            exit 1
-          fi
-          # One --passC per include flag, so a prefix needing none
-          # contributes nothing and a multi-flag one does not get split.
-          # A bare --passC: is not inert: Nim reads the next argument as its
-          # value, which puts the link flag on the compile line.
-          PCRE_FLAGS="-d:usePcreHeader --passL:$PCRE_A"
-          for flag in $(pcre-config --cflags); do
-            PCRE_FLAGS="$PCRE_FLAGS --passC:$flag"
-          done
-          echo "PCRE_FLAGS=$PCRE_FLAGS" >> "$GITHUB_ENV"
-
-      # Built from source with the gcc Nim compiles with. Ubuntu 26.04 no
-      # longer packages pcre1, and on Windows MSYS2's archive is made by
-      # another toolchain and expects its runtime; without one the exe looks
-      # for pcre64.dll at startup and exits when it is not there. -static
-      # keeps the MinGW runtime DLLs out as well, but not glibc on Linux.
-      - name: Build the static pcre (Linux, Windows)
-        if: runner.os != 'macOS'
-        shell: bash
-        run: |
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            PCRE_DIR="$(cygpath -m "$RUNNER_TEMP")/pcre-8.45"
-          else
-            PCRE_DIR="$RUNNER_TEMP/pcre-8.45"
-          fi
-          cd "$RUNNER_TEMP"
-          curl -sSfL -o pcre.tar.bz2 \
-            https://downloads.sourceforge.net/project/pcre/pcre/8.45/pcre-8.45.tar.bz2
-          echo "4dae6fdcd2bb0bb6c37b5f97c33c2be954da743985369cddac3546e3218bffb8  pcre.tar.bz2" \
-            | sha256sum -c -
-          tar xjf pcre.tar.bz2
-          cd pcre-8.45
-          cp pcre.h.generic pcre.h
-          cp config.h.generic config.h
-          cp pcre_chartables.c.dist pcre_chartables.c
-          for source in byte_order chartables compile config dfa_exec exec \
-                        fullinfo get globals jit_compile maketables newline \
-                        ord2utf8 refcount string_utils study tables ucd \
-                        valid_utf8 version xclass; do
-            gcc -O2 -c -DHAVE_CONFIG_H -DPCRE_STATIC -DSUPPORT_UTF -DSUPPORT_UCP \
-              -I. "pcre_$source.c" -o "pcre_$source.o"
-          done
-          ar rcs libpcre.a pcre_*.o
-          PCRE_FLAGS="-d:usePcreHeader --passL:$PCRE_DIR/libpcre.a --passC:-I$PCRE_DIR"
-          PCRE_FLAGS="$PCRE_FLAGS --passC:-DPCRE_STATIC"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            PCRE_FLAGS="$PCRE_FLAGS --passL:-static"
-          fi
-          echo "PCRE_FLAGS=$PCRE_FLAGS" >> "$GITHUB_ENV"
+          nim-version: "2.4.4"
 
       - name: Install Nim dependencies (macOS)
         if: runner.os == 'macOS'
@@ -139,28 +62,26 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --passC:-Wno-incompatible-pointer-types $PCRE_FLAGS
+          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --passC:-Wno-incompatible-pointer-types
 
       - name: Build executable (macOS ARM64)
         if: matrix.os == 'macos-latest'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --cpu:arm64 $PCRE_FLAGS
+          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --cpu:arm64
 
       - name: Build executable (macOS x86)
         if: matrix.os == 'macos-15-intel'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --cpu:amd64 $PCRE_FLAGS
+          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --cpu:amd64
 
       - name: Build executable (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --passC:-Wno-incompatible-pointer-types $PCRE_FLAGS
+          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --passC:-Wno-incompatible-pointer-types --passL:-static
 
-      # pcre loaded through LoadLibrary would not show up here; the smoke
-      # build below is what catches that.
       - name: Check the exe imports only system DLLs (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -179,7 +100,7 @@ jobs:
                        src/page_context.nim test/render_paths.nim \
                        test/path_router_spec.nim test/change_sets.nim; do
             nim c -r --hints:off -p:src --threads:on --mm:orc --deepcopy:on \
-              --passC:-Wno-incompatible-pointer-types $PCRE_FLAGS "$suite"
+              --passC:-Wno-incompatible-pointer-types --passL:-static "$suite"
           done
 
       - name: Build the smoke site
