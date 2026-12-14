@@ -48,7 +48,7 @@ proc compute_stale(state: State) =
     if state.context.known_consumer(label):
       stale.incl(state.context.arena.invalidatedBy(state.context.consumer(label)))
 
-  # Files whose shas pages read through git_sha: re-resolve them, so a
+  # Files whose shas pages read through git_object_id: re-resolve them, so a
   # changed sha is written by the file's consumer, then ask what those
   # writes invalidated — the same query a reloaded content file gets.
   var files: seq[string] = @[]

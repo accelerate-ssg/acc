@@ -1,7 +1,7 @@
-## The `git_sha` Liquid filter: a file's short sha in the checked-out
+## The `git_object_id` Liquid filter: a file's short object id in the checked-out
 ## commit, for cache-busting asset URLs.
 ##
-##   @import url("/assets/css/fonts.css?v={{ "src/assets/css/fonts.css" | git_sha }}");
+##   @import url("/assets/css/fonts.css?v={{ "src/assets/css/fonts.css" | git_object_id }}");
 ##
 ## The path is a repository path, relative to the repository root like
 ## every path git prints, whichever directory of the repository the site
@@ -79,7 +79,7 @@ proc ensure_ready() =
   let (output, code) = git("rev-parse", "--show-prefix")
   if code != 0:
     raise newException(ValueError,
-      "git_sha needs the site to be in a git repository, but git failed in " &
+      "git_object_id needs the site to be in a git repository, but git failed in " &
       lookup.root & ": " & output.strip)
 
   lookup.prefix = output.strip
@@ -140,7 +140,7 @@ proc resolve(local, repo_path: string): string =
     if code == 0 and sha.len >= SHA_LENGTH:
       result = sha[0 ..< SHA_LENGTH]
     else:
-      warn "git_sha: ", repo_path, " is not in the checked-out commit, so its sha renders empty."
+      warn "git_object_id: ", repo_path, " is not in the checked-out commit, so its object id renders empty."
 
   lookup.shas[local] = result
   store_sha(local, result)
@@ -162,15 +162,15 @@ proc refresh_git_files*(paths: openArray[string]) =
       return
     discard resolve(local, repo_path_of(local))
 
-proc git_sha*(repo_path: string): string =
-  ## The short sha of `repo_path` in the checked-out commit, read from the
+proc git_object_id*(repo_path: string): string =
+  ## The short object id of `repo_path` in the checked-out commit, read from the
   ## arena so the active consumer (the page) records the dependency.
   ## Empty, with a warning, for a file that exists but is not in that
   ## commit. Raises for a path that does not exist, or when there is no
   ## repository.
   let path = repo_path.strip.replace('\\', '/').strip(trailing = false, chars = {'/'})
   if path == "":
-    raise newException(ValueError, "git_sha needs a repository path, got an empty value")
+    raise newException(ValueError, "git_object_id needs a repository path, got an empty value")
 
   ensure_ready()
   let local = local_path(path)
@@ -183,12 +183,12 @@ proc git_sha*(repo_path: string): string =
 
   if not (local.fileExists or local.dirExists):
     raise newException(ValueError,
-      "git_sha: no such file in the repository: " & path &
+      "git_object_id: no such file in the repository: " & path &
       " (paths are relative to the repository root)")
 
-proc git_sha_filter(value: VMValue, args: varargs[VMValue]): VMValue =
+proc git_object_id_filter(value: VMValue, args: varargs[VMValue]): VMValue =
   if args.len > 0:
-    raise newException(ValueError, "git_sha takes no arguments")
-  VMValue(kind: vmString, stringVal: git_sha(value.to_string))
+    raise newException(ValueError, "git_object_id takes no arguments")
+  VMValue(kind: vmString, stringVal: git_object_id(value.to_string))
 
-register_filter("git_sha", git_sha_filter)
+register_filter("git_object_id", git_object_id_filter)
