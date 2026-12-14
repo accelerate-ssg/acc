@@ -31,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The context cache format is version 3, to persist the file ids.
   The first build after upgrading ignores the old cache with a warning and
   builds everything.
+- `@markdown` no longer uses pcre, so acc neither loads it at startup nor
+  needs it to build. The Markdown parser is the same one, matching with the
+  `regex` package instead.
+- Building acc requires Nim 2.4.4.
+- Requires pitchfork at a commit after 0.4.1, which no longer uses pcre. It
+  also fixes a nested `else` ending its outer block, and `case` rendering its
+  `else` along with a matching `when`.
 
 ## [0.2.6] - 2026-11-29
 

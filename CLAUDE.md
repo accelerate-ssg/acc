@@ -8,14 +8,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Development build and run
 nimble -d:debug -d:nimDebugDlOpen -p:src --threads:on --mm:orc --deepcopy:on run acc dev ../test_site
 
-# Production build (macOS; pcre's archive and include path from Homebrew)
-nimble build -d:release -p:src --threads:on --mm:orc --deepcopy:on \
-  -d:usePcreHeader --passL:"$(pcre-config --prefix)/lib/libpcre.a" \
-  --passC:"$(pcre-config --cflags)"
-
-# Production build (Debian/Ubuntu; multiarch archive, headers already found)
-nimble build -d:release -p:src --threads:on --mm:orc --deepcopy:on \
-  -d:usePcreHeader --passL:"$(gcc -print-file-name=libpcre.a)"
+# Production build
+nimble build -d:release -p:src --threads:on --mm:orc --deepcopy:on
 
 # Run tests (inline unit tests in source files)
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/types/render_state/file_router.nim
@@ -23,6 +17,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/types/render_state/file_
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/page_context.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/portable_path.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/workflow_condition.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/action/internal_functions/plain_headings.nim
 
 # End-to-end: build test/smoke_site with a built binary and check its output
 test/smoke_site.sh ./acc
@@ -37,9 +32,6 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
 nim c -r -p:src src/liquid_lib.nim
 nim c -r -p:src src/mustache_lib.nim
 ```
-
-Required system dependencies (macOS):
-- pcre: `brew install pcre`
 
 ## Documentation
 
@@ -158,7 +150,9 @@ Dependencies are declared in `acc.nimble` and resolved by nimble — there is no
 vendored `deps/` tree and no Atlas workspace. `nimble install -y` from a fresh
 checkout is enough to build.
 
-- Third party: glob, yaml (NimYAML), docopt, markdown, ws
+- Third party: glob, yaml (NimYAML), docopt, markdown, regex, ws. markdown is
+  pinned to the head of nim-markdown's pull request 78 and matches with regex,
+  chosen by a define in `src/nim.cfg`, so nothing loads pcre
 - No external fswatch library needed (native implementation)
 - No external mustache library needed (pitchfork renders both languages)
 

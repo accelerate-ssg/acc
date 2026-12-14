@@ -134,7 +134,7 @@ one.
 tools (`rm`, `cp -r`, `$VAR`) needs those steps rewritten, or acc run under
 WSL with the Linux binary.
 
-Every binary carries pcre, so nothing has to be installed alongside it.
+The binaries need no library installed alongside them.
 
 ## Usage
 
@@ -180,39 +180,13 @@ is the binary to build/run and the arguments to it.
 
 ## Production build
 
-On macOS, with pcre from Homebrew:
-
 ```bash
-nimble build -d:release -p:src --threads:on --mm:orc --deepcopy:on \
-  -d:usePcreHeader --passL:"$(pcre-config --prefix)/lib/libpcre.a" \
-  --passC:"$(pcre-config --cflags)"
+nimble build -d:release -p:src --threads:on --mm:orc --deepcopy:on
 ```
 
-On Debian or Ubuntu, with `libpcre3-dev`:
-
-```bash
-nimble build -d:release -p:src --threads:on --mm:orc --deepcopy:on \
-  -d:usePcreHeader --passL:"$(gcc -print-file-name=libpcre.a)"
-```
-
-Ubuntu 26.04 and Windows have no such package; there, build pcre 8.45 from
-source as the "Build the static pcre" step in
-`.github/workflows/release.yaml` does, and pass the flags it sets.
-
-The pcre flags link the regex engine into the binary instead of leaving it
-to be found at run time. Without them the binary looks for a shared pcre on
-startup, and the name it tries first (`libpcre.3.dylib`, the Debian soname)
-does not exist on macOS, so it reports a failure for an attempt that then
-succeeds on the second name. Linking `-lpcre` instead of the archive would
-bake the build machine's library path into the binary.
-
-The two commands differ because the archive is not in the same place and
-`pcre-config` does not describe both. On Debian it reports a prefix of
-`/usr` while `libpcre3-dev` installs into a multiarch directory, hence the
-lookup through `gcc`; and it prints no include flags there, pcre's headers
-already being on the default search path. An empty `--passC:` cannot be
-passed anyway — Nim reads the next argument as its value, which would put
-the link flag on the compile line.
+This needs Nim 2.4.4, the version in `.tool-versions`, and the nimble that
+comes with it. No system library has to be installed. With gcc 14 or later,
+add `--passC:-Wno-incompatible-pointer-types`, for docopt's generated C.
 
 Do not add `-d:useMalloc`. It routes Nim's allocator to the system `malloc`,
 and on musl that makes acc about 2.1x slower: the same 270-page site renders in
