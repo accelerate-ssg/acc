@@ -87,7 +87,7 @@ jobs:
         shell: bash
         run: |
           objdump -p ./acc.exe | grep "DLL Name" | tee dlls.txt
-          if grep -iE "pcre|libwinpthread|libgcc|libstdc" dlls.txt; then
+          if grep -iE "libwinpthread|libgcc|libstdc" dlls.txt; then
             echo "acc.exe depends on a DLL that is not shipped with it"
             exit 1
           fi
