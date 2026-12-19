@@ -18,6 +18,7 @@ than those [every step takes](configuration.md#steps), such as `comment` and
 | [`@markdown`](#markdown) | Converts Markdown strings in the context to HTML |
 | [`@liquid`](#liquid-and-mustache) | Renders `.liquid` templates |
 | [`@mustache`](#liquid-and-mustache) | Renders `.mustache` templates |
+| [`@postprocess`](#postprocess) | Runs scripts over the HTML pages the build rendered |
 
 An unknown module name fails the step, and with it the build:
 
@@ -199,3 +200,98 @@ that did not render, so the build fails too.
 
 `blur_hash` appears in some older sites' configs. acc does not read it, so it
 has no effect and can be removed.
+
+## @postprocess
+
+Runs JavaScript over the pages the build has rendered, to change their HTML
+after the templates are done with it. Put it after the steps that render:
+
+```yaml
+- module: "@liquid"
+  glob: "**/*.liquid"
+- module: "@postprocess"
+  scripts:
+    - "lazy-images.js"
+    - "external-links.js"
+  options:
+    skip: ["example.com"]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `script`, `scripts` | | One script, or a list run in order. Resolved against `directories.scripts` |
+| `glob` | `**/*.html` | Which pages, by their path in `destination` |
+| `options` | | Anything the scripts need, as `page.options` |
+
+A script is a JavaScript module whose default export is called once for every
+page:
+
+```js
+// lazy-images.js
+export default function (page) {
+  for (const img of page.select("img:not([loading])")) {
+    img.setAttr("loading", "lazy");
+  }
+}
+```
+
+```js
+// external-links.js
+export default function (page) {
+  for (const link of page.select('a[href^="http"]')) {
+    const href = link.attr("href");
+    if (page.options.skip.some((host) => href.includes(host))) continue;
+    link.setAttr("rel", "noopener");
+    link.after("<small>(external)</small>");
+  }
+}
+```
+
+### The page
+
+| | |
+|---|---|
+| `page.select(selector)` | An array of the elements that match, in document order |
+| `page.selectFirst(selector)` | The first of them, or `null` |
+| `page.path` | The URL the page is served at, as in templates |
+| `page.output` | The file it is written to, relative to `destination` |
+| `page.options` | The step's `options` |
+
+Selectors can use elements, `*`, `#id`, `.class`, attributes, `:not()`, the
+descendant and child (`>`) combinators and lists. Anything else is an error.
+
+### An element
+
+| | |
+|---|---|
+| `element.name` | Its name, as written |
+| `element.attr(name)` | The attribute's value as text, or `null` when it is not there |
+| `element.setAttr(name, value)` | Changes the attribute, or adds it |
+| `element.removeAttr(name)` | Removes it |
+| `element.matches(selector)` | Whether the selector matches it |
+| `element.parent()` | The element around it, or `null` |
+| `element.before(markup)`, `element.after(markup)` | Puts HTML in front of the element, or behind its end tag |
+
+Attribute values are plain text and are escaped for you. Markup is inserted as
+it is given, so escape what you put in it.
+
+Scripts of one step work on the same page in turn, so a later one sees what an
+earlier one changed. Everything that was not changed is written back exactly
+as the template rendered it.
+
+### What it costs
+
+The page is read, searched and written by acc, not by the script, so the cost
+follows the number of elements a script looks at. Let the selector do the
+work: `img:not([loading])` is cheaper than selecting every `img` and checking
+each one. The log says how long each script took.
+
+### Which pages
+
+Only pages rendered by this build. A [selective build](builds.md#selective-builds)
+leaves the others as the previous build finished them. Changing a script is a
+change to a file in the site, so `--using=git` renders everything;
+`--using=mtime` looks at `src` and `content` only and does not notice it.
+
+A page that fails is left as it was rendered. The rest are still processed, and
+the step then fails, naming the pages.

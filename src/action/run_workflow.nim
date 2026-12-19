@@ -5,7 +5,7 @@ import logger
 import global_state
 import config
 import script/[engine, state_host]
-import action/internal_functions/[copy, yaml_loader, markdown_renderer]
+import action/internal_functions/[copy, yaml_loader, markdown_renderer, postprocess]
 import action/internal_functions/step_helpers as sh
 import plugins/registry
 import workflow_condition
@@ -42,6 +42,8 @@ proc runModuleStep(step: Step, state: State) =
     yaml_loader.run(step)
   of "markdown":
     markdown_renderer.run(step)
+  of "postprocess":
+    postprocess.run(step, state)
   else:
     raise newException(ValueError, "Unknown module: " & step.module)
 

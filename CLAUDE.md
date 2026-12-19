@@ -23,11 +23,17 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/action/internal_function
 # End-to-end: build test/smoke_site with a built binary and check its output
 test/smoke_site.sh ./acc
 
+# HTML post-processing
+for m in tags attrs document selector picture_sources page_host; do
+  nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/types/html/$m.nim
+done
+
 # Run standalone test suites
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/config.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/test_cli.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/render_paths.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
 
 # Run template engine tests (from the pitchfork/ directory)
 nim c -r -p:src src/liquid_lib.nim
@@ -151,7 +157,15 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   page whose derived files never turned up still renders. What it
   inserts is ordinary document, so the URL hasher reaches it whichever
   order the two run in
-- Nothing in the build pipeline uses any of this yet
+- `set_attribute` adds an attribute by copying the element's run of attrs
+  to the end of the part and appending to it, so everything that reads
+  attributes is unaffected. Its name goes at the end of the part's `src`,
+  past `page_len`, which is where the page itself stops
+- `page_host.nim` puts a `Document` behind `script/types.PageHost`, the
+  only thing a script engine sees of it. `@postprocess`
+  (`src/action/internal_functions/postprocess.nim`) reads each page this
+  build rendered, runs the step's scripts over one document and writes it
+  back if it changed. User documentation: `docs/modules.md`
 
 **File Watcher** (`src/fswatch.nim`):
 - Native implementation using platform-specific APIs (FSEvent on macOS, inotify on Linux)

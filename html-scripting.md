@@ -4,7 +4,9 @@ A design for exposing `src/types/html/` to script engines over a C ABI:
 what the boundary looks like, what it costs, and what the Nim side has to
 grow before it can stand behind one.
 
-Nothing here is built. `html-selectors.md` is the selector reference and
+Partly superseded. What was built is an engine inside acc behind
+`src/script/types.nim`, not a C ABI, with `@postprocess` documented in
+`docs/modules.md`. The rest is kept for the reasoning. `html-selectors.md` is the selector reference and
 `picture_sources.nim` is the pass this API has to be able to express.
 
 
