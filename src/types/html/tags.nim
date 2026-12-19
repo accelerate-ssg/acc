@@ -89,11 +89,20 @@ const tag_buckets = block:
     b[i] = t
   b
 
+proc fold*(c: char): uint8 {.inline.} =
+  ## An ASCII letter in lower case, anything else as it is, without a
+  ## branch. Every byte of every name on a page goes through this.
+  let b = c.uint8
+  b or (uint8(b - 65 < 26) shl 5)
+
+# Unchecked in a release build, checked in every other: see `tokenize`.
+{.push checks: not (defined(release) or defined(danger)).}
+
 proc span_eq_ci*(src: string, start, length: int, lit: string): bool {.inline.} =
   ## Compare a slice of `src` against a literal without building a string.
   if length != lit.len: return false
   for k in 0 ..< length:
-    if src[start + k].toLowerAscii != lit[k]: return false
+    if fold(src[start + k]) != lit[k].byte: return false
   true
 
 proc tag_of*(src: string, start, length: int): TagKind =
@@ -101,7 +110,7 @@ proc tag_of*(src: string, start, length: int): TagKind =
   if length == 0 or length > max_name_len: return tagCustom
   var h = 2166136261'u32
   for k in start ..< start + length:
-    h = (h xor uint32(src[k].toLowerAscii.byte)) * 16777619'u32
+    h = (h xor uint32(fold(src[k]))) * 16777619'u32
   var i = int(h) and table_mask
   while true:
     let t = tag_buckets[i]
@@ -109,8 +118,15 @@ proc tag_of*(src: string, start, length: int): TagKind =
     if span_eq_ci(src, start, length, tag_name_of[t]): return t
     i = (i + 1) and table_mask
 
+{.pop.}
+
 when isMainModule:
   import std/unittest
+
+  suite "fold":
+    test "agrees with toLowerAscii on every byte":
+      for c in char.low .. char.high:
+        check fold(c) == c.toLowerAscii.byte
 
   suite "tag_of":
     test "resolves every standard element":

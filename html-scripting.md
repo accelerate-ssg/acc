@@ -624,14 +624,15 @@ The API above asks for six things the document does not do yet. Five are
 small; one is a real gap.
 
 **`attr_set` on an attribute that is not there.** This is the gap. An
-`Attr` today is a span into the source with an optional override, and
-`emit_tag` walks the token's own slice — so a value can be replaced or
-dropped, and nothing can be added. A script will want `loading="lazy"`
+`Attr` today is a span into the source with an optional replacement, and
+`serialize` splices the logged edits into the source — so a value can be
+replaced or dropped, and nothing can be added. A script will want `loading="lazy"`
 within the first hour.
 
 The fix that keeps a token at 32 bytes: a per-part `added: seq[AddedAttr]`
 of `(token index, name, value)`, and a bit on the token saying it has
-some, so `emit_tag` pays nothing for the tokens that do not. Around
+some, each addition logged as an edit at the end of its tag, so `serialize`
+pays nothing for the tokens that do not. Around
 thirty lines, plus the same treatment in `find_attr` and `value_of` so
 a set value reads back.
 

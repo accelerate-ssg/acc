@@ -332,8 +332,9 @@ proc attr_matches(doc: Document, n: Node, t: Token, test: AttrTest): bool =
                       test.name):
       continue
     if test.op == opExists: return true
-    if a.override.len > 0:
-      if test_value(a.override.toOpenArray(0, a.override.high),
+    if a.replaced:
+      if test_value(doc.replacement(n.part, a).toOpenArray(
+                      0, doc.replacement(n.part, a).high),
                     test.op, test.value): return true
     elif a.val_len > 0:
       if test_value(doc.parts[n.part].src.toOpenArray(
@@ -390,8 +391,8 @@ proc matches*(doc: Document, n: Node, sel: Selector): bool =
 iterator select*(doc: Document, sel: Selector): Node =
   ## Every matching element, in document order — the page's own tokens
   ## and everything passes have inserted into it, which `nodes` puts in
-  ## one order. A pass may rewrite what it is handed as it goes: an
-  ## override, a dropped flag and an insertion all leave every node where
+  ## one order. A pass may rewrite what it is handed as it goes: a
+  ## new value, a dropped flag and an insertion all leave every node where
   ## it was.
   var live: seq[int] = @[]
   for at, c in sel.complexes:
@@ -562,7 +563,7 @@ when isMainModule:
 
     test "a dropped element does not match":
       var doc = tokenize("<p>a</p><p>b</p>")
-      doc.parts[0].tokens[0].dropped = true
+      doc.drop_token(node(0))
       check doc.select_all(compile("p")).len == 1
 
     test "a selector for a tag the page lacks reads no tokens":

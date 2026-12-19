@@ -109,7 +109,7 @@ one at load rather than a pass that quietly matches nothing for a month.
 **Compiled once, run per page.** Parsing is the only part that
 allocates. Matching allocates nothing at all: names and values are
 compared where they sit, through `openArray[char]` over either the
-source buffer or an override.
+source buffer or a value a pass wrote.
 
 **A selector that cannot match reads no tokens.** Each complex selector
 carries the tags and attributes the page must contain, and those are

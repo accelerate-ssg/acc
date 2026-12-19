@@ -102,10 +102,16 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 **HTML post-processing** (`src/types/html/`):
 - `document.nim` - `tokenize` holds a rendered page as a flat array of
   spans into the rendered buffer, with a parent index per token. Edits
-  are marks, not rewrites: a pass sets `dropped`, parks an `override`
-  beside a span, or inserts markup, and `serialize` walks the document
-  once. An untouched page round-trips byte for byte.
-  `serialize(minify = true)` also collapses whitespace in the same walk
+  are marks, not rewrites: a pass drops, writes a new value or inserts
+  markup, each is logged on its part, and `serialize` copies the source
+  between the logged edits in whole runs. Whatever no pass touched comes
+  out byte for byte, inside an edited tag too. The `dropped` flags are
+  read-only outside the module (`drop_token`, `drop_attributes`), since a
+  flag set behind the log would never be written out.
+  `serialize(minify = true)` walks every token instead, and writes
+  each tag afresh. The tokenizer and the name lookups are compiled without
+  runtime checks in a release build only, so run the tests without
+  `-d:release`: that is where a bad index is caught
 - Not a tree on purpose: Nim's `htmlparser` cannot round-trip a page
   (it drops the doctype, reorders attributes and escapes script), and a
   DOM allocates per element. A flat array gives ancestor queries as

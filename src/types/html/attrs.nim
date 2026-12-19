@@ -11,6 +11,8 @@
 
 import std/strutils
 
+from types/html/tags import fold, span_eq_ci
+
 type
   AttrKind* = enum
     attrUnknown = 0     ## reserved: marks an empty slot in the hash table
@@ -111,16 +113,13 @@ const attr_buckets = block:
     b[i] = k
   b
 
-proc span_eq_ci(src: string, start, length: int, lit: string): bool {.inline.} =
-  if length != lit.len: return false
-  for k in 0 ..< length:
-    if src[start + k].toLowerAscii != lit[k]: return false
-  true
+# Unchecked in a release build, checked in every other: see `tokenize`.
+{.push checks: not (defined(release) or defined(danger)).}
 
 proc span_starts_ci(src: string, start, length: int, lit: string): bool {.inline.} =
   if length < lit.len: return false
   for k in 0 ..< lit.len:
-    if src[start + k].toLowerAscii != lit[k]: return false
+    if fold(src[start + k]) != lit[k].byte: return false
   true
 
 proc attr_of*(src: string, start, length: int): AttrKind =
@@ -130,7 +129,7 @@ proc attr_of*(src: string, start, length: int): AttrKind =
   if length <= max_name_len:
     var h = 2166136261'u32
     for k in start ..< start + length:
-      h = (h xor uint32(src[k].toLowerAscii.byte)) * 16777619'u32
+      h = (h xor uint32(fold(src[k]))) * 16777619'u32
     var i = int(h) and table_mask
     while true:
       let k = attr_buckets[i]
@@ -142,6 +141,8 @@ proc attr_of*(src: string, start, length: int): AttrKind =
   if span_starts_ci(src, start, length, "data-"): return attrDataPrefix
   if span_starts_ci(src, start, length, "aria-"): return attrAriaPrefix
   attrCustom
+
+{.pop.}
 
 when isMainModule:
   import std/unittest

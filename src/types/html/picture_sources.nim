@@ -24,7 +24,7 @@
 ##   1. a selector, compiled once at module load, run per page
 ##   2. read what is there, through `value_of`, which answers with what
 ##      the page will actually carry
-##   3. leave something for `serialize` — a flag, an override, or here an
+##   3. leave something for `serialize` — a flag, a new value, or here an
 ##      insertion, none of which move an index
 ##
 ## What it deliberately does not do: touch the `img`. The img is the

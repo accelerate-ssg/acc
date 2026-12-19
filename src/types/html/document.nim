@@ -3,9 +3,10 @@
 ##
 ## The shape: a token is a kind plus an offset and a length into a
 ## buffer. An attribute is two more such spans. Nothing here copies page
-## text. A pass that drops an attribute sets a flag; a pass that rewrites
-## a URL parks a replacement beside the span; serialization walks the
-## tokens once and appends either the original slice or the override.
+## text. A pass that drops an attribute or rewrites a URL leaves a mark and
+## a line in its part's edit log; serialization copies the source between
+## the logged edits in whole runs, so what no pass touched comes out
+## exactly as it went in and costs a `copyMem`.
 ##
 ## Why not a tree: a DOM allocates an object per element, a child list
 ## per parent and a string table per attribute set, and Nim's own
@@ -41,7 +42,7 @@
 ## parent chain possible. `selector.nim` is how a pass says which
 ## elements it is about.
 
-import std/[strutils, tables]
+import std/[algorithm, strutils, tables]
 
 import types/html/tags
 import types/html/attrs
@@ -60,8 +61,8 @@ type
     name_start*, name_len*: int32
     val_start*, val_len*: int32   ## val_len < 0: the attribute had no value
     quote*: char
-    dropped*: bool
-    override*: string             ## "": emit the original span
+    dropped: bool                 ## set through drop_attributes, which logs it
+    replacement: int32            ## 1-based into the part's replacements, 0: none
 
   Token* = object
     kind*: TokenKind
@@ -71,7 +72,7 @@ type
     self_closing*: bool
     parent*: int32                ## enclosing tkOpen in this part, -1 at its top
     attrs_at*, attrs_len*: int32  ## slice into the part's attrs
-    dropped*: bool
+    dropped: bool                 ## set through drop_token, which logs it
 
   InsertAt* = enum
     insBefore, insAfter
@@ -88,6 +89,13 @@ type
     src*: string
     tokens*: seq[Token]
     attrs*: seq[Attr]
+    ## Values passes have written. Beside the attrs rather than in them,
+    ## so an Attr stays small and holds nothing that needs destroying.
+    replacements: seq[string]
+    ## The edit log: what `serialize` has to do something about. Kept in
+    ## the order the edits were made, and sorted when written out.
+    edited_attrs: seq[int32]
+    dropped_tokens: seq[int32]
     ## Where this part hangs, and on which side of it. Meaningless for
     ## part 0, which hangs nowhere.
     anchor*: Node
@@ -114,6 +122,17 @@ proc node*(index: int): Node {.inline.} =
   ## rather than something `select` handed it.
   Node(part: 0, index: index.int32)
 
+proc dropped*(a: Attr): bool {.inline.} = a.dropped
+proc dropped*(t: Token): bool {.inline.} = t.dropped
+
+proc replaced*(a: Attr): bool {.inline.} =
+  ## Whether a pass has written this attribute a new value.
+  a.replacement > 0
+
+proc replacement*(doc: Document, part: int32, a: Attr): lent string {.inline.} =
+  ## The value a pass wrote. Only for an attribute that is `replaced`.
+  doc.parts[part].replacements[a.replacement - 1]
+
 template add_span(dst: var string, source: string, start, length: int) =
   if length > 0:
     let at = dst.len
@@ -121,6 +140,13 @@ template add_span(dst: var string, source: string, start, length: int) =
     copyMem(addr dst[at], unsafeAddr source[start], length)
 
 # ------------------------------------------------------------------- parse
+
+# Parsing reads every byte of every page, and the bounds and overflow
+# checks are a good part of what that costs, so a release build leaves
+# them out here and in the name lookups. Every other build keeps them,
+# which is what makes the malformed pages in the tests below worth
+# running: a bad index there is an error rather than a stray read.
+{.push checks: not (defined(release) or defined(danger)).}
 
 proc find_raw_close(src: string, start: int, name: string): int =
   ## Where a raw text element's own end tag begins, or -1 for a page that
@@ -143,6 +169,10 @@ proc find_raw_close(src: string, start: int, name: string): int =
 proc tokenize*(src: string): Document =
   ## One pass over the rendered buffer. Allocates two sequences and no
   ## page text.
+  ##
+  ## Spans are int32, and with the checks off nothing else would notice a
+  ## page that does not fit in one.
+  doAssert src.len < int32.high.int, "page too large to post-process"
   var
     tokens = newSeqOfCap[Token](src.len div 24)
     attrs = newSeqOfCap[Attr](src.len div 48)
@@ -273,6 +303,8 @@ proc tokenize*(src: string): Document =
 
   result.parts = @[Part(src: src, tokens: move(tokens), attrs: move(attrs))]
 
+{.pop.}
+
 # -------------------------------------------------------------- traversal
 
 proc anchor_key(n: Node, where: InsertAt): uint64 {.inline.} =
@@ -328,9 +360,9 @@ proc attr_name*(doc: Document, part: int32, a: Attr): string =
   doc.parts[part].src[a.name_start ..< a.name_start + a.name_len]
 
 proc attr_value*(doc: Document, part: int32, a: Attr): string =
-  ## The value as it will be serialized, so an override a pass parked
-  ## here is what comes back. A reader and the output never disagree.
-  if a.override.len > 0: a.override
+  ## The value as it will be serialized, so a value a pass wrote
+  ## is what comes back. A reader and the output never disagree.
+  if a.replaced: doc.replacement(part, a)
   elif a.val_len <= 0: ""
   else: doc.parts[part].src[a.val_start ..< a.val_start + a.val_len]
 
@@ -428,14 +460,32 @@ proc insert_after*(doc: var Document, at: Node, markup: string) =
   ## `parent_of` will tell anything that asks.
   doc.insert(at, insAfter, markup)
 
+proc set_value(part: var Part, ai: int, value: sink string) =
+  ## Give an attribute a new value, and log it the first time.
+  if part.attrs[ai].replaced:
+    part.replacements[part.attrs[ai].replacement - 1] = value
+  else:
+    part.replacements.add value
+    part.attrs[ai].replacement = part.replacements.len.int32
+    part.edited_attrs.add ai.int32
+
+proc drop_token*(doc: var Document, n: Node) =
+  ## Leave one token out of the page. That token alone: an open tag goes
+  ## and its contents stay.
+  if doc.token(n).dropped: return
+  doc.parts[n.part].tokens[n.index].dropped = true
+  doc.parts[n.part].dropped_tokens.add n.index
+
 proc drop_attributes*(doc: var Document, which: set[AttrKind]) =
   ## Mark attributes for removal. One bit test each, no bytes examined.
   ## Everything in the document, the inserted parts included: a pass says
   ## what it is about, not where it will look.
   if which * doc.attrs_present == {}: return
   for part in doc.parts.mitems:
-    for a in part.attrs.mitems:
-      if a.attr in which: a.dropped = true
+    for ai in 0 ..< part.attrs.len:
+      if part.attrs[ai].attr in which and not part.attrs[ai].dropped:
+        part.attrs[ai].dropped = true
+        part.edited_attrs.add ai.int32
 
 proc rewrite_url_list(doc: Document, part: int32, value: string,
                       hashes: Table[string, string]): string
@@ -463,6 +513,23 @@ proc rewrite_url_list(doc: Document, part: int32, value: string,
     parts.add hashes.getOrDefault(url, url) & descriptor
   parts.join(", ")
 
+proc lists_known_url(src: string, start, stop: int,
+                     hashes: Table[string, string], key: var string): bool =
+  ## Whether any candidate of a srcset is in the table, read where it
+  ## sits. Most are not, and those need no splitting and no rebuilding.
+  const separators = Whitespace + {','}
+  var i = start
+  while i < stop:
+    while i < stop and src[i] in separators: inc i
+    let url_at = i
+    while i < stop and src[i] notin separators: inc i
+    if i > url_at:
+      key.setLen(0)
+      key.add_span(src, url_at, i - url_at)
+      if key in hashes: return true
+    while i < stop and src[i] != ',': inc i       # the descriptor
+  false
+
 proc rewrite_urls*(doc: var Document, hashes: Table[string, string]) =
   ## Replace URLs with their content-hashed names. The table is produced
   ## by whatever copies the assets; this pass is a lookup, not a hasher,
@@ -472,20 +539,120 @@ proc rewrite_urls*(doc: var Document, hashes: Table[string, string]) =
   ## parts: a pass that added a `srcset` a moment ago does not have to
   ## know what this one is going to do about it.
   if UrlAttrs * doc.attrs_present == {}: return
+  var key = newStringOfCap(256)     # one buffer for every lookup
   for index in 0 ..< doc.parts.len:
     let part = index.int32
     for ai in 0 ..< doc.parts[index].attrs.len:
+      if doc.parts[index].attrs[ai].attr notin UrlAttrs: continue
       let a = doc.parts[index].attrs[ai]
-      if a.dropped or a.attr notin UrlAttrs: continue
-      let value = doc.attr_value(part, a)
-      if value.len == 0: continue
+      if a.dropped or (not a.replaced and a.val_len <= 0): continue
+
       if a.attr in UrlListAttrs:
-        let rewritten = doc.rewrite_url_list(part, value, hashes)
-        if rewritten != value: doc.parts[index].attrs[ai].override = rewritten
-      elif value in hashes:
-        doc.parts[index].attrs[ai].override = hashes[value]
+        if not a.replaced and not lists_known_url(doc.parts[index].src,
+            a.val_start, a.val_start + a.val_len, hashes, key): continue
+        let
+          value = doc.attr_value(part, a)
+          rewritten = doc.rewrite_url_list(part, value, hashes)
+        if rewritten != value: doc.parts[index].set_value(ai, rewritten)
+        continue
+
+      if a.replaced: key = doc.replacement(part, a)
+      else:
+        key.setLen(0)
+        key.add_span(doc.parts[index].src, a.val_start, a.val_len)
+      let hashed = hashes.getOrDefault(key)
+      if hashed.len > 0: doc.parts[index].set_value(ai, hashed)
 
 # --------------------------------------------------------------- serialize
+
+type
+  EditKind = enum
+    ## In the order edits at one offset are written: what hangs after a
+    ## token comes before what hangs in front of the next one.
+    editInsertAfter, editInsertBefore, editRemove, editValue
+
+  Edit = object
+    ## A range of a part's source and what becomes of it.
+    start, stop: int32
+    kind: EditKind
+    index: int32      ## the part to insert, or the attr with the new value
+
+proc is_quoted(part: Part, a: Attr): bool =
+  ## Whether the value was written in quotes, which its span leaves out.
+  a.val_len >= 0 and part.src[a.val_start - 1] == a.quote
+
+proc attr_edit(part: Part, ai: int32): Edit =
+  let
+    a = part.attrs[ai]
+    name_stop = a.name_start + a.name_len
+  if a.dropped:
+    # The whitespace in front goes too, or every drop leaves a gap.
+    result = Edit(start: a.name_start, stop: name_stop, kind: editRemove)
+    while part.src[result.start - 1] in Whitespace: dec result.start
+    if a.val_len >= 0:
+      result.stop = a.val_start + a.val_len + part.is_quoted(a).int32
+  elif a.val_len < 0:
+    result = Edit(start: name_stop, stop: name_stop, kind: editValue, index: ai)
+  else:
+    result = Edit(start: a.val_start, stop: a.val_start + a.val_len,
+                  kind: editValue, index: ai)
+
+proc edits_of(doc: Document, index: int32, hung: seq[int32]): seq[Edit] =
+  ## Everything that happens to one part, in source order.
+  let part {.cursor.} = doc.parts[index]
+  for child in hung:
+    let
+      t = part.tokens[doc.parts[child].anchor.index]
+      before = doc.parts[child].where == insBefore
+      at = if before: t.start else: t.start + t.len
+    result.add Edit(start: at, stop: at, index: child,
+                    kind: if before: editInsertBefore else: editInsertAfter)
+  for ti in part.dropped_tokens:
+    let t = part.tokens[ti]
+    result.add Edit(start: t.start, stop: t.start + t.len, kind: editRemove)
+  for ai in part.edited_attrs: result.add part.attr_edit(ai)
+
+  # Stable, so insertions at one place keep the order they were made in.
+  proc by_place(x, y: Edit): int =
+    result = cmp(x.start, y.start)
+    if result == 0: result = cmp(x.kind, y.kind)
+  if not result.isSorted(by_place): result.sort(by_place)
+
+proc splice_part(doc: Document, index: int32, hung: seq[seq[int32]],
+                 out_buf: var string) =
+  ## One part: its source copied in runs, with each edit made on the way.
+  let part {.cursor.} = doc.parts[index]
+  var at = 0'i32
+  for edit in doc.edits_of(index, hung[index]):
+    # An attribute of a tag that was dropped has already gone with it.
+    if edit.start < at: continue
+    out_buf.add_span(part.src, at, edit.start - at)
+    at = edit.stop
+    case edit.kind
+    of editInsertBefore, editInsertAfter:
+      doc.splice_part(edit.index, hung, out_buf)
+    of editRemove: discard
+    of editValue:
+      let
+        a = part.attrs[edit.index]
+        bare = not part.is_quoted(a)
+      if a.val_len < 0: out_buf.add '='
+      if bare: out_buf.add a.quote
+      out_buf.add doc.replacement(index, a)
+      if bare: out_buf.add a.quote
+  out_buf.add_span(part.src, at, part.src.len - at)
+
+proc splice(doc: Document): string =
+  ## The page with its edits made and every other byte as it was.
+  var
+    hung = newSeq[seq[int32]](doc.parts.len)
+    size = 0
+  for index, part in doc.parts:
+    if index > 0: hung[part.anchor.part].add index.int32
+    size += part.src.len
+    for value in part.replacements: size += value.len
+  result = newStringOfCap(size)
+  doc.splice_part(0, hung, result)
 
 proc emit_tag(doc: Document, n: Node, out_buf: var string) =
   let t = doc.token(n)
@@ -495,20 +662,24 @@ proc emit_tag(doc: Document, n: Node, out_buf: var string) =
     if a.dropped: continue
     out_buf.add ' '
     out_buf.add_span(doc.parts[n.part].src, a.name_start, a.name_len)
-    if a.val_len >= 0 or a.override.len > 0:
+    if a.val_len >= 0 or a.replaced:
       out_buf.add '='
       out_buf.add a.quote
-      if a.override.len > 0: out_buf.add a.override
+      if a.replaced: out_buf.add doc.replacement(n.part, a)
       else: out_buf.add_span(doc.parts[n.part].src, a.val_start, a.val_len)
       out_buf.add a.quote
   if t.self_closing: out_buf.add '/'
   out_buf.add '>'
 
 proc serialize*(doc: Document, minify: bool = false): string =
-  ## Walks the document once, in the order `ordered` gives. With
-  ## `minify`, whitespace policy is decided here rather than in a pass of
-  ## its own, which is why it costs no extra traversal. It saves little
-  ## once the response is compressed, so it is off by default.
+  ## The source with the logged edits made: no token is visited, and a
+  ## byte no pass asked to change is the byte that went in.
+  ##
+  ## `minify` is the exception. It has something to say about every text
+  ## token, so it walks the document in the order `ordered` gives and
+  ## writes each tag afresh. It saves little once the response is
+  ## compressed, so it is off by default.
+  if not minify: return doc.splice
   let order = doc.ordered
   result = newStringOfCap(doc.parts[0].src.len)
   var in_preserve = 0
@@ -537,11 +708,11 @@ proc serialize*(doc: Document, minify: bool = false): string =
       if t.tag in PreserveTags and in_preserve > 0: dec in_preserve
       result.add_span(doc.parts[n.part].src, t.start, t.len)
     of tkComment:
-      if not minify: result.add_span(doc.parts[n.part].src, t.start, t.len)
+      discard
     of tkDoctype, tkRaw:
       result.add_span(doc.parts[n.part].src, t.start, t.len)
     of tkText:
-      if not minify or in_preserve > 0:
+      if in_preserve > 0:
         result.add_span(doc.parts[n.part].src, t.start, t.len)
         continue
       let src = doc.parts[n.part].src
@@ -630,6 +801,117 @@ when isMainModule:
       let doc = tokenize(src)
       check doc.page.tokens[1].kind == tkRaw
       check doc.serialize == src
+
+  suite "only what a pass touched changes":
+    setup:
+      let hashes = {"/a.jpg": "/a.9f.jpg", "/b.jpg": "/b.7c.jpg"}.toTable
+
+    test "odd but legal formatting round-trips byte for byte":
+      let src = "<meta charset=\"UTF-8\" />\n<svg\n   class='x'\n\tfill = none >" &
+                "<input disabled value=a  ></svg ><p title=\"a\"b>x < y</p>"
+      check tokenize(src).serialize == src
+
+    test "an edit leaves the rest of its own tag alone":
+      var doc = tokenize("<img\n  alt=''\n  src=\"/a.jpg\"\n  data-accelerate=\"x\"\n/>")
+      doc.rewrite_urls(hashes)
+      doc.drop_attributes(AccelerateAttrs)
+      check doc.serialize == "<img\n  alt=''\n  src=\"/a.9f.jpg\"\n/>"
+
+    test "dropping takes the attribute however it was written":
+      var doc = tokenize("<p data-accelerate data-accelerate-field=x " &
+                         "data-accelerate-item='y' id=z>a</p>")
+      doc.drop_attributes(AccelerateAttrs)
+      check doc.serialize == "<p id=z>a</p>"
+
+    test "a new value gains quotes where there were none":
+      var doc = tokenize("<img src=/a.jpg alt=x><img src='/b.jpg'>")
+      doc.rewrite_urls(hashes)
+      check doc.serialize == "<img src=\"/a.9f.jpg\" alt=x><img src='/b.7c.jpg'>"
+
+    test "a srcset with nothing known in it keeps its spacing":
+      let src = "<img srcset=\"/x.jpg 1x,\n  /y.jpg 2x\">"
+      var doc = tokenize(src)
+      doc.rewrite_urls(hashes)
+      check doc.serialize == src
+
+    test "rewritten, then dropped, is dropped":
+      var doc = tokenize("<img src=\"/a.jpg\" alt=\"\">")
+      doc.rewrite_urls(hashes)
+      doc.drop_attributes({attrSrc})
+      check doc.serialize == "<img alt=\"\">"
+
+    test "a dropped token takes its edited attributes with it":
+      var doc = tokenize("<p><img src=\"/a.jpg\">x</p>")
+      doc.rewrite_urls(hashes)
+      doc.insert_before(node(1), "<i>1</i>")
+      doc.insert_after(node(1), "<i>2</i>")
+      doc.drop_token(node(1))
+      check doc.serialize == "<p><i>1</i><i>2</i>x</p>"
+
+    test "edits made out of order land in order":
+      var doc = tokenize("<img src=\"/a.jpg\"><img src=\"/b.jpg\">")
+      doc.insert_before(node(1), "<hr>")
+      doc.insert_after(node(0), "<br>")
+      doc.rewrite_urls(hashes)
+      check doc.serialize ==
+        "<img src=\"/a.9f.jpg\"><br><hr><img src=\"/b.7c.jpg\">"
+
+  suite "malformed pages":
+    const nasty = "<!doctype html><!-- c --><?x y?><DIV a=1 b='2' c=\"3\" d " &
+      "e = f data-accelerate-slot=\"s\"/><p =x \"q\" / ><img src=\"/a.jpg\" " &
+      "srcset=\"/a.jpg 1x,, /b.jpg 2x\"><br/></nope></ p><a b=\"1\"c='2'>" &
+      "\xC3\xA5 < 3 <<b></b</a><script>\"</scr\" </scriptish></SCRIPT >" &
+      "<style>.k{}</style><x-y hidden>&</x-y></div><!-- open"
+    let hashes = {"/a.jpg": "/a.9f.jpg"}.toTable
+
+    proc problem(src: string): string =
+      ## What is wrong with how a page was parsed, or nothing. The tokens
+      ## have to cover the source exactly, in order, with every attribute
+      ## inside its own tag and every parent before its child.
+      var doc = tokenize(src)
+      var at = 0
+      for i, t in doc.page.tokens:
+        if t.start != at or t.len <= 0: return "gap at " & $at
+        at += t.len
+        if t.parent >= i or t.parent < -1: return "parent of token " & $i
+        if t.kind != tkOpen: continue
+        for ai in t.attrs_at ..< t.attrs_at + t.attrs_len:
+          let a = doc.page.attrs[ai]
+          if a.name_start < t.start or a.name_start + a.name_len > at or
+             (a.val_len >= 0 and (a.val_start <= t.start or
+                                  a.val_start + a.val_len > at)):
+            return "attribute " & $ai
+      if at != src.len: return "stopped at " & $at
+      if doc.serialize != src: return "does not round-trip"
+      # And nothing a pass does to it may go out of bounds either.
+      doc.rewrite_urls(hashes)
+      doc.drop_attributes({AttrKind.low .. AttrKind.high} - {attrSrc})
+      discard doc.serialize
+      discard doc.serialize(minify = true)
+
+    test "cut off at every byte":
+      for stop in 0 .. nasty.len:
+        let src = nasty[0 ..< stop]
+        let found = problem(src)
+        checkpoint src
+        check found == ""
+
+    test "starting at every byte":
+      for start in 0 .. nasty.len:
+        let src = nasty[start .. ^1]
+        let found = problem(src)
+        checkpoint src
+        check found == ""
+
+    test "with any byte turned into one that means something":
+      for at in 0 ..< nasty.len:
+        for c in "<>/=\"'!-? \0\xFF":
+          var src = nasty
+          src[at] = c
+          let found = problem(src)
+          if found != "":
+            checkpoint src
+            check found == ""
 
   suite "queries":
     test "ancestors are found through the parent chain":
@@ -723,7 +1005,7 @@ when isMainModule:
       # The element goes; what a pass put in its place stays.
       var doc = tokenize("<p>a</p><p>b</p>")
       doc.insert_before(node(0), "<hr>")
-      doc.parts[0].tokens[0].dropped = true
+      doc.drop_token(node(0))
       check doc.serialize == "<hr>a</p><p>b</p>"
 
     test "indices survive any number of insertions":
