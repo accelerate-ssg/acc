@@ -392,3 +392,32 @@ count: 42
     check node["manifest_version"].content == "v1"
     check node["name"].content == "RoundTrip"
     check node["count"].content == "42"
+
+  test "A nested step option keeps its structure and types":
+    let yamlStr = """
+manifest_version: v1
+site: "x.se"
+workflows:
+  - name: "build"
+    steps:
+      - module: "@postprocess"
+        limit: 3
+        options:
+          widths: [480, 960]
+          quoted: "480"
+          date: 2026-01-02
+          ratio: -1.5
+          on: true
+          nothing:
+          deep: {host: "${site}"}
+"""
+    let extra = loadConfig(yamlStr).workflows[0].steps[0].extraConfig
+    check extra["limit"].getStr == "3"
+    let options = extra["options"]
+    check options["widths"] == %[480, 960]
+    check options["quoted"] == %"480"
+    check options["date"] == %"2026-01-02"
+    check options["ratio"] == %(-1.5)
+    check options["on"] == %true
+    check options["nothing"].kind == JNull
+    check options["deep"].kind == JObject
