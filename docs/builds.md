@@ -89,7 +89,7 @@ This applies to `--using=git`, `--using=mtime` and the rebuilds of
 | Change | Renders |
 |---|---|
 | A template | Every page it produces |
-| A content file | The pages that read the data that changed in it |
+| A content file | The pages that read the data that changed in it, or had a [`@postprocess`](modules.md#postprocess) script read it |
 | A new entry in a collection | The new page, and the pages that read the collection, such as an index that lists it |
 | An entry removed from a list | The pages that read the list; the entry's page is deleted from `destination` |
 | A removed content file | The pages that read it; when it was an entry of a [directory collection](content.md#a-directory-as-a-collection), its page is deleted from `destination` |

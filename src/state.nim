@@ -59,6 +59,9 @@ type
     ## page ceased to exist — together, the deploy manifest.
     rendered_outputs*: seq[string]
     removed_outputs*: seq[string]
+    ## Script consumers that have run this build, whose records a second
+    ## step using the same script on the same page adds to.
+    tracked_scripts*: HashSet[string]
 
 proc should_render*(state: State, item: RenderStateItem, module: string): bool =
   ## Whether an engine should render this page under the current filter.

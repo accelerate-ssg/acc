@@ -97,6 +97,28 @@ proc track*(ctx: ContextStore, label: string): uint32 =
   ctx.arena.clearTracking(result)
   ctx.arena.pushConsumer(result)
 
+proc resume*(ctx: ContextStore, label: string) =
+  ## `track` without clearing what the consumer has recorded: for one that
+  ## runs a second time in a build and depends on what it read in both.
+  ctx.arena.pushConsumer(ctx.consumer(label))
+
+const
+  script_prefix = "@script "
+  script_page = " -> "
+
+proc script_label*(script, output: string): string =
+  ## The consumer for one script working on one page. Both are in it: the
+  ## page is what has to be rendered again, the script is why.
+  script_prefix & script & script_page & output
+
+proc parse_script_label*(label: string): tuple[script, output: string] =
+  ## Both empty for any other consumer.
+  if not label.startsWith(script_prefix): return
+  let cut = label.find(script_page, script_prefix.len)
+  if cut >= 0:
+    (label[script_prefix.len ..< cut], label[cut + script_page.len .. ^1])
+  else: ("", "")
+
 proc untrack*(ctx: ContextStore) =
   ctx.arena.popConsumer()
 

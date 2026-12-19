@@ -279,6 +279,29 @@ Scripts of one step work on the same page in turn, so a later one sees what an
 earlier one changed. Everything that was not changed is written back exactly
 as the template rendered it.
 
+### The site's state
+
+`context` is the state your content was loaded into, the same one templates
+read:
+
+```js
+// canonical.js
+export default function (page) {
+  const head = page.selectFirst("head > title");
+  head?.after(`<link rel="canonical" href="${context.site.url}${page.path}">`);
+}
+```
+
+It is read-only here. A value is fetched when the script asks for it, and acc
+records which script read it for which page. That is how a
+[selective build](builds.md#selective-builds) knows to render a page again, and
+run its scripts, when something only a script read has changed. So:
+
+- Read what you need where you need it. `context.site.url` ties the page to
+  that one value. `JSON.stringify(context)` ties it to everything.
+- Read it inside the function, every time. A value kept in a variable outside
+  it is not seen as read by the pages that come after, and they go stale.
+
 ### What it costs
 
 The page is read, searched and written by acc, not by the script, so the cost
@@ -289,7 +312,8 @@ each one. The log says how long each script took.
 ### Which pages
 
 Only pages rendered by this build. A [selective build](builds.md#selective-builds)
-leaves the others as the previous build finished them. Changing a script is a
+leaves the others as the previous build finished them, and renders those where
+a script read something that has changed. Changing a script is a
 change to a file in the site, so `--using=git` renders everything;
 `--using=mtime` looks at `src` and `content` only and does not notice it.
 

@@ -14,6 +14,7 @@ import page_context
 import state as state_module
 import action/internal_functions/step_helpers
 import script/engine
+import script/state_host
 import types/html/document
 import types/html/page_host
 
@@ -30,8 +31,9 @@ proc script_names(step: Step): seq[string] =
     raise newException(ValueError, "@postprocess needs a `script` or `scripts`")
 
 proc run*(step: Step, state: State) =
+  let names = step.script_names
   var paths: seq[string]
-  for name in step.script_names:
+  for name in names:
     let path = if name.isAbsolute: name
                else: state.config.directories.scripts / name
     if not path.fileExists:
@@ -58,6 +60,7 @@ proc run*(step: Step, state: State) =
   let
     doc = new Document
     host = new_page_host(doc)
+    context = new_state_host(state.context)
   var
     spent = newSeq[Duration](passes.len)
     changed = 0
@@ -68,14 +71,23 @@ proc run*(step: Step, state: State) =
   for output in pages:
     let
       path = state.config.directories.destination / output
-      info = PageInfo(path: url_path(output), output: output, options: options)
+      info = PageInfo(path: url_path(output), output: output, options: options,
+                      context: context)
     try:
       let html = readFile(path)
       doc[] = tokenize(html)
       for i, pass in passes:
+        # What the script reads of the state is recorded as its own, for
+        # this page, which is what renders the page again when it changes.
+        let label = script_label(names[i], output)
+        if state.tracked_scripts.containsOrIncl(label): state.context.resume(label)
+        else: discard state.context.track(label)
         let start = getMonoTime()
-        pass.run(host, info)
-        spent[i] += getMonoTime() - start
+        try:
+          pass.run(host, info)
+        finally:
+          spent[i] += getMonoTime() - start
+          state.context.untrack()
       let processed = doc[].serialize
       if processed != html:
         writeFile(path, processed)

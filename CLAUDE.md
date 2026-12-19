@@ -34,6 +34,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/test_cli.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/render_paths.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/script_state.nim
 
 # Run template engine tests (from the pitchfork/ directory)
 nim c -r -p:src src/liquid_lib.nim
@@ -166,6 +167,11 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   (`src/action/internal_functions/postprocess.nim`) reads each page this
   build rendered, runs the step's scripts over one document and writes it
   back if it changed. User documentation: `docs/modules.md`
+- `script/state_host.nim` is the same for the build context. A script's
+  reads are recorded under `@script <script> -> <output>`, which
+  `compute_stale` turns back into the page to render. An engine may cache
+  what it read for one `Pass.run` only: a hit on a later page would be a
+  read that page never recorded
 
 **File Watcher** (`src/fswatch.nim`):
 - Native implementation using platform-specific APIs (FSEvent on macOS, inotify on Linux)

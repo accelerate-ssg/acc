@@ -1,4 +1,4 @@
-import std/[os, json, times, options, strutils]
+import std/[os, json, times, options, sets, strutils]
 
 import logger
 import global_state
@@ -57,6 +57,7 @@ proc build*( state: State, source_files: seq[string] ) =
   state.routed_outputs = @[]
   state.rendered_outputs = @[]
   state.removed_outputs = @[]
+  state.tracked_scripts.clear()
 
   let
     build_dir = state.config.directories.build
