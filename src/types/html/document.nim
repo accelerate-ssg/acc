@@ -42,7 +42,10 @@
 ## parent chain possible. `selector.nim` is how a pass says which
 ## elements it is about.
 
-import std/[algorithm, strutils, tables]
+import std/[algorithm, options, strutils, tables]
+{.push warning[Deprecated]: off.}
+from std/htmlparser import entity_to_utf8
+{.pop.}
 
 import types/html/tags
 import types/html/attrs
@@ -92,6 +95,10 @@ type
     ## Values passes have written. Beside the attrs rather than in them,
     ## so an Attr stays small and holds nothing that needs destroying.
     replacements: seq[string]
+    ## How much of `src` is page. What follows it is the names of
+    ## attributes passes have added, put there so that a name is a span
+    ## into `src` whoever wrote it.
+    page_len: int32
     ## The edit log: what `serialize` has to do something about. Kept in
     ## the order the edits were made, and sorted when written out.
     edited_attrs: seq[int32]
@@ -301,7 +308,8 @@ proc tokenize*(src: string): Document =
     if not tok.self_closing and tag notin VoidTags:
       stack.add index
 
-  result.parts = @[Part(src: src, tokens: move(tokens), attrs: move(attrs))]
+  result.parts = @[Part(src: src, tokens: move(tokens), attrs: move(attrs),
+                        page_len: src.len.int32)]
 
 {.pop.}
 
@@ -469,6 +477,137 @@ proc set_value(part: var Part, ai: int, value: sink string) =
     part.attrs[ai].replacement = part.replacements.len.int32
     part.edited_attrs.add ai.int32
 
+proc is_quoted(part: Part, a: Attr): bool =
+  ## Whether the value was written in quotes, which its span leaves out.
+  a.val_len >= 0 and part.src[a.val_start - 1] == a.quote
+
+proc decoded*(value: string): string =
+  ## An attribute value as text: `a&amp;b` is `a&b`. A reference needs its
+  ## semicolon, so the `&copy=1` of a query string is left alone.
+  if '&' notin value: return value
+  var i = 0
+  while i < value.len:
+    if value[i] == '&':
+      let stop = value.find(';', i + 1)
+      if stop > i + 1 and stop - i <= 32:
+        let text = entity_to_utf8(value[i + 1 ..< stop])
+        if text.len > 0:
+          result.add text
+          i = stop + 1
+          continue
+    result.add value[i]
+    inc i
+
+proc encoded(value: string, quote: char): string =
+  ## Text as an attribute value between these quotes.
+  for c in value:
+    if c == '&': result.add "&amp;"
+    elif c == quote: result.add(if c == '"': "&quot;" else: "&#39;")
+    else: result.add c
+
+proc find_attr*(doc: Document, n: Node, name: string): int =
+  ## By name, whatever kind it resolves to, or -1.
+  let t = doc.token(n)
+  for ai in t.attrs_at ..< t.attrs_at + t.attrs_len:
+    let a = doc.parts[n.part].attrs[ai]
+    if not a.dropped and a.name_len == name.len and
+       cmp_ignore_case(doc.attr_name(n.part, a), name) == 0: return ai
+  -1
+
+proc require_element(doc: Document, n: Node) =
+  if doc.token(n).kind != tkOpen:
+    raise newException(ValueError, "only an element has attributes")
+
+proc attribute*(doc: Document, n: Node, name: string): Option[string] =
+  ## An attribute as text, or none when the element does not have it.
+  doc.require_element(n)
+  let ai = doc.find_attr(n, name)
+  if ai >= 0: result = some(doc.attr_value(n.part, doc.parts[n.part].attrs[ai]).decoded)
+
+proc source_end(part: Part, a: Attr): int32 =
+  ## Where an attribute the page wrote ends, closing quote included.
+  if a.val_len < 0: a.name_start + a.name_len
+  else: a.val_start + a.val_len + part.is_quoted(a).int32
+
+proc place_for_new(part: Part, t: Token): int32 =
+  ## Where an added attribute is written: behind the last one the page
+  ## wrote, or right behind the tag's name. The latter also when that last
+  ## one reads `a=` with nothing after it, which would take the new
+  ## attribute for its value.
+  result = t.start + 1 + t.name_len
+  for ai in countdown(t.attrs_at + t.attrs_len - 1, t.attrs_at):
+    let a = part.attrs[ai]
+    if a.name_start >= part.page_len: continue      # added, like this one
+    if a.val_len != 0 or part.is_quoted(a): result = part.source_end(a)
+    break
+
+proc add_attr(part: var Part, token: int32, kind: AttrKind,
+              name: string, value: sink string) =
+  ## An element's attributes are one run in `attrs`, so a run that is not
+  ## the last is copied to the end to grow. That leaves everything that
+  ## reads attributes as it was. The old copies are blanked, and the edit
+  ## log is told about the new ones.
+  let
+    t = part.tokens[token]
+    place = part.place_for_new(t)
+    name_at = part.src.len.int32
+  part.src.add name
+  if t.attrs_at + t.attrs_len != part.attrs.len:
+    part.tokens[token].attrs_at = part.attrs.len.int32
+    for ai in t.attrs_at ..< t.attrs_at + t.attrs_len:
+      let a = part.attrs[ai]
+      if a.dropped or a.replaced: part.edited_attrs.add part.attrs.len.int32
+      part.attrs.add a
+      part.attrs[ai] = Attr(attr: attrUnknown)
+  part.attrs.add Attr(attr: kind, name_start: name_at,
+    name_len: name.len.int32, val_start: place, val_len: -1, quote: '"')
+  inc part.tokens[token].attrs_len
+  part.set_value(part.attrs.high, value)
+
+proc set_attribute*(doc: var Document, n: Node, name, value: string) =
+  ## Give an element an attribute, adding it when it is not there. `value`
+  ## is text and is escaped here. Setting what is already so changes
+  ## nothing.
+  doc.require_element(n)
+  if name.len == 0 or name.contains(Whitespace + {'"', '\'', '>', '/', '=', '\0'}):
+    raise newException(ValueError, "not an attribute name: \"" & name & "\"")
+  let ai = doc.find_attr(n, name)
+  if ai >= 0:
+    let a = doc.parts[n.part].attrs[ai]
+    if doc.attr_value(n.part, a).decoded != value:
+      doc.parts[n.part].set_value(ai, value.encoded(a.quote))
+  else:
+    let kind = attr_of(name, 0, name.len)
+    doc.parts[n.part].add_attr(n.index, kind, name, value.encoded('"'))
+    doc.attrs_present.incl kind
+
+proc remove_attribute*(doc: var Document, n: Node, name: string) =
+  ## Take an attribute off one element. All of them, should it be written
+  ## twice: the second would otherwise come into force.
+  doc.require_element(n)
+  while true:
+    let ai = doc.find_attr(n, name)
+    if ai < 0: break
+    doc.parts[n.part].attrs[ai].dropped = true
+    doc.parts[n.part].edited_attrs.add ai.int32
+
+proc insert_after_element*(doc: var Document, n: Node, markup: string) =
+  ## Put markup beside a whole element, behind its end tag. One whose end
+  ## tag is left out ends where something outside it begins.
+  doc.require_element(n)
+  let t = doc.token(n)
+  if t.self_closing or t.tag in VoidTags:
+    doc.insert(n, insAfter, markup)
+    return
+  template tokens: untyped = doc.parts[n.part].tokens
+  for k in n.index + 1 ..< tokens.len.int32:
+    if tokens[k].parent >= n.index: continue
+    let closes = tokens[k].kind == tkClose and tokens[k].tag == t.tag
+    doc.insert(Node(part: n.part, index: k),
+               if closes: insAfter else: insBefore, markup)
+    return
+  doc.insert(Node(part: n.part, index: tokens.high.int32), insAfter, markup)
+
 proc drop_token*(doc: var Document, n: Node) =
   ## Leave one token out of the page. That token alone: an open tag goes
   ## and its contents stay.
@@ -569,17 +708,15 @@ type
   EditKind = enum
     ## In the order edits at one offset are written: what hangs after a
     ## token comes before what hangs in front of the next one.
-    editInsertAfter, editInsertBefore, editRemove, editValue
+    ## A value put on a bare attribute goes before one added behind it,
+    ## and a removal comes last since it moves past the offset.
+    editInsertAfter, editInsertBefore, editValue, editAttribute, editRemove
 
   Edit = object
     ## A range of a part's source and what becomes of it.
     start, stop: int32
     kind: EditKind
-    index: int32      ## the part to insert, or the attr with the new value
-
-proc is_quoted(part: Part, a: Attr): bool =
-  ## Whether the value was written in quotes, which its span leaves out.
-  a.val_len >= 0 and part.src[a.val_start - 1] == a.quote
+    index: int32      ## the part to insert, or the attr it is about
 
 proc attr_edit(part: Part, ai: int32): Edit =
   let
@@ -589,8 +726,10 @@ proc attr_edit(part: Part, ai: int32): Edit =
     # The whitespace in front goes too, or every drop leaves a gap.
     result = Edit(start: a.name_start, stop: name_stop, kind: editRemove)
     while part.src[result.start - 1] in Whitespace: dec result.start
-    if a.val_len >= 0:
-      result.stop = a.val_start + a.val_len + part.is_quoted(a).int32
+    result.stop = part.source_end(a)
+  elif a.name_start >= part.page_len:
+    result = Edit(start: a.val_start, stop: a.val_start, kind: editAttribute,
+                  index: ai)
   elif a.val_len < 0:
     result = Edit(start: name_stop, stop: name_stop, kind: editValue, index: ai)
   else:
@@ -610,7 +749,11 @@ proc edits_of(doc: Document, index: int32, hung: seq[int32]): seq[Edit] =
   for ti in part.dropped_tokens:
     let t = part.tokens[ti]
     result.add Edit(start: t.start, stop: t.start + t.len, kind: editRemove)
-  for ai in part.edited_attrs: result.add part.attr_edit(ai)
+  for ai in part.edited_attrs:
+    let a = part.attrs[ai]
+    if a.attr == attrUnknown: continue        # moved: the copy is logged too
+    if a.dropped and a.name_start >= part.page_len: continue  # came and went
+    result.add part.attr_edit(ai)
 
   # Stable, so insertions at one place keep the order they were made in.
   proc by_place(x, y: Edit): int =
@@ -632,6 +775,13 @@ proc splice_part(doc: Document, index: int32, hung: seq[seq[int32]],
     of editInsertBefore, editInsertAfter:
       doc.splice_part(edit.index, hung, out_buf)
     of editRemove: discard
+    of editAttribute:
+      let a = part.attrs[edit.index]
+      out_buf.add ' '
+      out_buf.add_span(part.src, a.name_start, a.name_len)
+      out_buf.add "=\""
+      out_buf.add doc.replacement(index, a)
+      out_buf.add '"'
     of editValue:
       let
         a = part.attrs[edit.index]
@@ -640,7 +790,7 @@ proc splice_part(doc: Document, index: int32, hung: seq[seq[int32]],
       if bare: out_buf.add a.quote
       out_buf.add doc.replacement(index, a)
       if bare: out_buf.add a.quote
-  out_buf.add_span(part.src, at, part.src.len - at)
+  out_buf.add_span(part.src, at, part.page_len - at)
 
 proc splice(doc: Document): string =
   ## The page with its edits made and every other byte as it was.
@@ -737,7 +887,7 @@ proc serialize*(doc: Document, minify: bool = false): string =
           prev_ws = false
 
 when isMainModule:
-  import std/unittest
+  import std/[sequtils, unittest]
 
   suite "tokenize":
     test "an untouched page round-trips byte for byte":
@@ -856,6 +1006,106 @@ when isMainModule:
       check doc.serialize ==
         "<img src=\"/a.9f.jpg\"><br><hr><img src=\"/b.7c.jpg\">"
 
+  suite "setting attributes":
+    proc with(src: string, edit: proc (doc: var Document)): string =
+      var doc = tokenize(src)
+      edit(doc)
+      result = doc.serialize
+      # Minifying writes tags its own way, so compare them as it would.
+      check tokenize(result).serialize(minify = true) == doc.serialize(minify = true)
+
+    test "one that is not there is added, behind the others":
+      check with("<img src='/a.jpg'\n  alt />", proc (d: var Document) =
+        d.set_attribute(node(0), "loading", "lazy")
+        d.set_attribute(node(0), "width", "10")) ==
+          "<img src='/a.jpg'\n  alt loading=\"lazy\" width=\"10\" />"
+
+    test "an element with none gets its first":
+      check with("<p>a</p><br>", proc (d: var Document) =
+        d.set_attribute(node(0), "class", "k")
+        d.set_attribute(node(3), "id", "x")) == "<p class=\"k\">a</p><br id=\"x\">"
+
+    test "one that is there is changed where it stands":
+      check with("<img alt src=/a.jpg class='k'>", proc (d: var Document) =
+        d.set_attribute(node(0), "class", "it's")
+        d.set_attribute(node(0), "src", "/b.jpg")
+        d.set_attribute(node(0), "alt", "x")) ==
+          "<img alt=\"x\" src=\"/b.jpg\" class='it&#39;s'>"
+
+    test "a bare attribute given a value after another was added":
+      check with("<img alt>", proc (d: var Document) =
+        d.set_attribute(node(0), "loading", "lazy")
+        d.set_attribute(node(0), "alt", "x")) == "<img alt=\"x\" loading=\"lazy\">"
+
+    test "an attribute with nothing after its = does not swallow the new one":
+      var doc = tokenize("<p a=>x</p>")
+      doc.set_attribute(node(0), "id", "k")
+      let again = tokenize(doc.serialize)
+      check again.attribute(node(0), "id") == some("k")
+      check again.attribute(node(0), "a") == some("")
+
+    test "added, changed and removed again leaves no trace":
+      let src = "<img src=\"/a.jpg\"><p id=x>y</p>"
+      check with(src, proc (d: var Document) =
+        d.set_attribute(node(0), "loading", "lazy")
+        d.set_attribute(node(0), "loading", "eager")
+        d.remove_attribute(node(0), "loading")) == src
+
+    test "removing the first and adding to an element with one attribute":
+      check with("<p id=\"x\">y</p><b id=z>", proc (d: var Document) =
+        d.remove_attribute(node(0), "ID")
+        d.set_attribute(node(0), "class", "k")) == "<p class=\"k\">y</p><b id=z>"
+
+    test "setting what is already so changes nothing":
+      let src = "<a href='/?a=1&amp;b=2&copy=3' hidden>x</a>"
+      check with(src, proc (d: var Document) =
+        check d.attribute(node(0), "href") == some("/?a=1&b=2&copy=3")
+        d.set_attribute(node(0), "href", "/?a=1&b=2&copy=3")
+        d.set_attribute(node(0), "hidden", "")) == src
+
+    test "an edit made before the element's attributes moved still holds":
+      check with("<img src=\"/a.jpg\" id=\"i\"><p id=x>y</p>", proc (d: var Document) =
+        d.set_attribute(node(0), "src", "/b.jpg")
+        d.drop_attributes({attrId})
+        d.set_attribute(node(0), "loading", "lazy")
+        d.set_attribute(node(0), "src", "/c.jpg")) ==
+          "<img src=\"/c.jpg\" loading=\"lazy\"><p>y</p>"
+
+    test "an added attribute is an attribute to every later pass":
+      var doc = tokenize("<img><p id=x>y</p>")
+      doc.set_attribute(node(0), "src", "/a.jpg")
+      doc.set_attribute(node(0), "data-accelerate-field", "f")
+      doc.rewrite_urls({"/a.jpg": "/a.9f.jpg"}.toTable)
+      doc.drop_attributes(AccelerateAttrs)
+      check doc.serialize == "<img src=\"/a.9f.jpg\"><p id=x>y</p>"
+
+    test "in an inserted part as in the page":
+      var doc = tokenize("<div></div>")
+      doc.insert_after(node(0), "<img><img>")
+      doc.set_attribute(doc.find_tag(tagImg)[1], "alt", "å")
+      check doc.serialize == "<div><img><img alt=\"å\"></div>"
+
+    test "a name that is not one, and a node that is not an element":
+      var doc = tokenize("<p>a</p>")
+      for name in ["", "a b", "a=", "a>", "a\"", "/"]:
+        expect ValueError: doc.set_attribute(node(0), name, "x")
+      expect ValueError: doc.set_attribute(node(1), "id", "x")
+
+  suite "beside a whole element":
+    test "after its own end tag, past what it contains":
+      for (src, expected) in {
+        "<div><div>a</div></div><p>": "<div><div>a</div></div>|<p>",
+        "<img src=x>b": "<img src=x>|b",
+        "<ul><li>a<li>b</ul>": "<ul><li>a<li>b</ul>|",
+        "<script>a</script>b": "<script>a</script>|b",
+        "<p>never closed": "<p>never closed|"}:
+        var doc = tokenize(src)
+        doc.insert_after_element(node(0), "|")
+        check doc.serialize == expected
+      var doc = tokenize("<ul><li>a<b>c</b></ul>")
+      doc.insert_after_element(node(1), "<li>z")
+      check doc.serialize == "<ul><li>a<b>c</b><li>z</ul>"
+
   suite "malformed pages":
     const nasty = "<!doctype html><!-- c --><?x y?><DIV a=1 b='2' c=\"3\" d " &
       "e = f data-accelerate-slot=\"s\"/><p =x \"q\" / ><img src=\"/a.jpg\" " &
@@ -887,6 +1137,17 @@ when isMainModule:
       doc.rewrite_urls(hashes)
       doc.drop_attributes({AttrKind.low .. AttrKind.high} - {attrSrc})
       discard doc.serialize
+      for i, t in doc.page.tokens:
+        if t.kind != tkOpen: continue
+        doc.set_attribute(node(i), "loading", "lazy")
+        doc.set_attribute(node(i), "title", "a\"b")
+        doc.insert_after_element(node(i), "<i></i>")
+        if doc.attribute(node(i), "title") != some("a\"b"): return "lost a value"
+      # What was set is what a fresh reading of the page finds. A tag the
+      # page never finished has nowhere to put it.
+      let written = doc.serialize
+      if src.ends_with('>') and "title=\"a&quot;b\"" notin written and
+         doc.page.tokens.any_it(it.kind == tkOpen): return "not written"
       discard doc.serialize(minify = true)
 
     test "cut off at every byte":
