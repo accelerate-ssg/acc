@@ -33,3 +33,6 @@ workflows:
         glob: '**/*.liquid'
         partial_directories:
           - 'src/partials'
+      - module: '@postprocess'
+        script: 'tagline.js'
+        glob: 'about.html'
