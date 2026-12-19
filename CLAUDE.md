@@ -213,8 +213,9 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   loaded at run time
 - `types.nim` is the contract between the engine and acc, in plain Nim types:
   `StateHost` is the build context (`state_host.nim` implements it over the
-  arena), and `PageHost` a rendered page as a pass may touch it. Nothing in acc
-  runs passes yet. `engine.nim` knows JavaScript and nothing about either
+  arena), and `PageHost` a rendered page as a pass may touch it
+  (`types/html/page_host.nim`, for `@postprocess`). `engine.nim` knows
+  JavaScript and nothing about either
 - One engine is one runtime, kept for a whole step. A pass is a module whose
   default export is called per page. There is one `page` object per engine,
   and it and the elements reach the current host through the engine, so

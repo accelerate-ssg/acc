@@ -16,6 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of all of it, and its changes are written in one go when it has ended. A
   script that fails writes none of them.
 
+- `@postprocess`, a module that runs JavaScript over the pages a build has
+  rendered: it selects elements with CSS selectors, reads and changes their
+  attributes and adds markup around them. Whatever no script touched is
+  written byte for byte as the template made it. The scripts read the build
+  context too, and a page is rendered again when something its script read
+  has changed.
+
+### Fixed
+
+- A mapping given as a step option is loaded as data. It used to become one
+  string with the YAML library's own rendering of it.
+
 ### Removed
 
 - Script runner libraries, and with them the Duktape one. acc no longer looks

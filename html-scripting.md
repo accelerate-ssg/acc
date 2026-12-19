@@ -6,7 +6,9 @@ grow before it can stand behind one.
 
 Partly superseded. What was built is an engine inside acc behind
 `src/script/types.nim`, not a C ABI, with `@postprocess` documented in
-`docs/modules.md`. The rest is kept for the reasoning. `html-selectors.md` is the selector reference and
+`docs/modules.md`. The rest is kept for the reasoning. What it calls today's
+engine and runner is Duktape in a shared library, which acc no longer has.
+`html-selectors.md` is the selector reference and
 `picture_sources.nim` is the pass this API has to be able to express.
 
 

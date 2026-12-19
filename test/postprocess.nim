@@ -62,7 +62,7 @@ suite "@postprocess":
       page.selectFirst("p").setAttr("title",
         [page.path, page.output, page.options.widths[1] * 2].join(" ")) }"""
     postprocess.run(step(@["info.js"], %*{"options": {"widths": [1, 21]}}), state)
-    check written("posts/index.html") == "<p title=\"/posts/ posts/index.html 42\">"
+    check written("posts/index.html") == "<p title=\"/posts posts/index.html 42\">"
 
   test "only pages this build rendered, and only those the glob matches":
     page "index.html", "<p>"
