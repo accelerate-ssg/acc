@@ -86,6 +86,23 @@ suite "@postprocess":
     postprocess.run(step(@["noop.js"]), state)
     check getLastModificationTime(root / "public" / "index.html") == before
 
+  test "the output mode applies to what is written back":
+    script "mark.js", "export default page => page.selectFirst('p').setAttr('id', 'x')"
+    for mode in OutputMode:
+      state.config.outputMode = mode
+      page $mode & ".html", "<p>"
+      createHardlink(root / "public" / ($mode & ".html"), root / $mode)
+    # A page that is read-only as well can only be replaced.
+    setFilePermissions(root / "public" / "rename.html", {fpUserRead})
+    for mode in OutputMode:
+      state.config.outputMode = mode
+      state.rendered_outputs = @[$mode & ".html"]
+      postprocess.run(step(@["mark.js"]), state)
+      check written($mode & ".html") == "<p id=\"x\">"
+    check readFile(root / "overwrite") == "<p id=\"x\">"
+    check readFile(root / "rename") == "<p>"
+    for file in walkDirRec(root / "public"): check not file.endsWith(".tmp")
+
   test "a page that fails is left as rendered and named, the rest are done":
     page "a.html", "<p>"
     page "b.html", "<b>"

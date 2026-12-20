@@ -10,6 +10,7 @@ import portable_path
 
 import logger
 import config
+import output
 import page_context
 import state as state_module
 import action/internal_functions/step_helpers
@@ -90,7 +91,7 @@ proc run*(step: Step, state: State) =
           state.context.untrack()
       let processed = doc[].serialize
       if processed != html:
-        writeFile(path, processed)
+        state.write_output(path, processed)
         inc changed
     except CatchableError as e:
       error "Failed post-processing ", output, ": ", e.msg

@@ -135,7 +135,7 @@ clears the read-only flag of its other hardlinks.
 The new file has the name of the target with `.tmp` added, and is deleted if
 writing fails. Only a build that is killed can leave one behind.
 
-The mode covers what `@copy`, `@liquid` and `@mustache` write. A `command:`
+The mode covers what `@copy`, `@liquid`, `@mustache` and `@postprocess` write. A `command:`
 or `script:` step writes its own files, in its own way.
 
 ## Build cache
