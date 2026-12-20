@@ -221,13 +221,15 @@ workflows:
 
   test "a page that cannot be written fails the build, and is built by the next":
     for output in OutputMode:
-      for selective in [false, true]:
-        checkpoint $output & " " & $selective
+      for (selective, after) in [(false, ""), (true, ""),
+          # A step that may fail comes after, and is where the page is written.
+          (false, command("true", ", on_failure: continue")),
+          (true, command("true", ", on_failure: continue"))]:
+        checkpoint $output & " " & $selective & after
         removeDir(root / "public")
         removeDir(root / "work")
         write("content/site.yaml", "name: first\n")
-        # A step that may fail comes after, and is where the page is written.
-        let site = open(load & liquid & command("true", ", on_failure: continue"), output)
+        let site = open(load & liquid & after, output)
         if selective:
           check not site.build().failed
           removeFile(root / "public/index.html")

@@ -200,6 +200,11 @@ Without an `@markdown` step the same test, with `@yaml`, `@liquid`, `@mustache`,
 `@postprocess`, scripts and commands, gives no reports. That is not a supported
 way to run it either: the log handler is shared too.
 
+**A running build holds its pages in memory.** They are
+[written when the workflows are done](builds.md#when-pages-are-written), so a full
+build needs room for all of them, and a selective one for those it renders.
+Nothing of them is kept between builds.
+
 **A site stays on the thread that opened it.** This follows from how the memory
 management works and has not been provoked in a test. Nim's ORC keeps its list of
 possible cycles per thread, so an object that is handed over can be collected by
