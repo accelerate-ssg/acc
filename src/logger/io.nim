@@ -2,10 +2,12 @@ proc toJson*(section: LogSection): JsonNode =
   renderJsonSection(section)
 
 proc getFullLog*(): JsonNode =
+  if logger == nil: return newJObject()
   withLock logger.lock:
     result = renderJsonSection(logger.root)
 
 proc flushLog*() =
+  if logger == nil: return
   for target in logger.outputs.mitems:
     if not target.enabled: continue
     # Every flush renders the whole log, so the target has to be *replaced*,

@@ -162,7 +162,7 @@ proc init_file_list*( cfg: Config, steps: seq[ Step ], source_files: seq[ string
 
 
 
-when not defined(release):
+when isMainModule:
   import unittest
 
   suite "File handling tests":

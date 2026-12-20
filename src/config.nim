@@ -8,6 +8,5 @@ include config/io
 include config/json_serialization
 include config/cli
 
-# Example usage
-when not defined(release):
+when isMainModule:
   include ../test/test_config

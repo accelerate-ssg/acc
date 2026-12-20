@@ -1398,7 +1398,7 @@ proc run_script*(engine: ScriptEngine, path, source: string,
     state.write(changed)
 
 when isMainModule:
-  import std/unittest
+  import std/[sequtils, unittest]
 
   type
     FakeElement = ref object
@@ -1848,15 +1848,16 @@ when isMainModule:
         repeat("undefined,", 5) & "function"
 
     test "console writes to the log":
-      let count = proc (): int = ($getFullLog()).count("logged by a test")
-      let before = count()
+      var logged: seq[string]
+      set_log_handler(proc (entry: LogEntry) = logged.add entry.message)
+      defer: set_log_handler(nil)
       check out_of("""console.log("logged by a test å", 1, null, { a: [1] });
         console.warn("logged by a test"); console.error("logged by a test",
           Error("x")); console.log(Symbol("s"), () => 1);
         const loop = {}; loop.loop = loop; console.log(loop);
         out("done")""") == "done"
-      check count() == before + 3
-      check """logged by a test å 1 null {\"a\":[1]}""" in $getFullLog()
+      check logged.countIt("logged by a test" in it) == 3
+      check logged[0] == """logged by a test å 1 null {"a":[1]}"""
 
   suite "The site's state":
     proc sample(): JsonNode =

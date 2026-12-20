@@ -35,6 +35,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/render_paths.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/script_state.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/log_entries.nim
 
 # Run template engine tests (from the pitchfork/ directory)
 nim c -r -p:src src/liquid_lib.nim
@@ -247,7 +248,12 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   `on_failure: continue` applies
 
 **Logger** (`src/logger.nim`):
-- Multi-format structured logger with color support
+- Importing it does nothing: the level is `lvlNone` until `init_logger` (the
+  terminal, for the CLI) or `set_log_handler` (a callback, for a program that
+  has acc inside it) is called. The two can be combined
+- A log call is a template that compares one global with a constant before it
+  evaluates its arguments. Keep it that way, calls sit in hot paths
+- Entries are collected only for an output that writes a file, see `addOutput`
 
 ### Dependencies
 

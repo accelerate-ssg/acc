@@ -1,3 +1,8 @@
+const default_labels: array[LogLevel, string] = [
+  lvlAll: "      ", lvlDebug: "[DEBUG]", lvlInfo: "    [i]",
+  lvlNotice: " [INFO]", lvlWarn: " [WARN]", lvlError: "[ERROR]",
+  lvlFatal: "[FATAL]", lvlNone: "      "]
+
 proc levelColor(level: LogLevel): Color =
   case level
   of lvlDebug: GREEN
@@ -8,22 +13,15 @@ proc levelColor(level: LogLevel): Color =
   of lvlAll, lvlNone: TEXT
 
 proc renderCliEntry*(entry: LogEntry) =
-  let color = levelColor(entry.level)
-  let label = case entry.level
-    of lvlDebug: "[DEBUG]"
-    of lvlInfo: "    [i]"
-    of lvlNotice: " [INFO]"
-    of lvlWarn: " [WARN]"
-    of lvlError: "[ERROR]"
-    of lvlFatal: "[FATAL]"
-    of lvlAll, lvlNone: "      "
-
   stdout.setBackgroundColor(BLACK)
-  stdout.setForegroundColor(color)
-  stdout.write label
+  stdout.setForegroundColor(levelColor(entry.level))
+  stdout.write entry.label
   stdout.setForegroundColor(GREY)
   stdout.write ": "
   stdout.setForegroundColor(TEXT)
   stdout.write entry.message
   stdout.setForegroundColor(GREY)
-  stdout.write " in context \"" & get_parsing_context() & "\"\n"
+  stdout.write " in context \"" & entry.context & "\""
+  if entry.origin != "":
+    stdout.write " from " & entry.origin
+  stdout.write "\n"

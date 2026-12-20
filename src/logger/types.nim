@@ -24,9 +24,15 @@ type
 
   LogEntry* = object
     level*: LogLevel
+    label*: string             ## What the terminal shows in front, "[WARN]"
     message*: string
     timestamp*: Time
-    metadata*: JsonNode
+    context*: string           ## What was going on: "acc", or "rebuild"
+    origin*: string            ## Where in the source, for a debug entry
+    metadata*: JsonNode        ## For a log file; nil when there is none
+
+  LogHandler* = proc (entry: LogEntry) {.closure, raises: [].}
+    ## Takes the entries in a program that has acc inside it.
 
   LogSection* = ref object
     name*: string

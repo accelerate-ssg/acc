@@ -1,72 +1,49 @@
-proc record(level: LogLevel, label, message: string) {.gcsafe.} =
-  ## Mirror a console line into the structured log, so a configured JSON or
-  ## HTML target receives the same messages the terminal shows. The templates
-  ## render the terminal line themselves rather than going through log()'s
-  ## real-time path, so the label travels as metadata instead of being
-  ## reformatted.
-  # Cast, as context_as_json in the dev server does: the logger is a global,
-  # so touching it is not provably gcsafe, but log() does its work under
+proc emit(level: LogLevel, parts: openArray[string], origin = "") {.gcsafe.} =
+  ## Hand one entry to whoever listens. Only called for a level that is
+  ## active, so that a log call below it costs the comparison and no more.
+  var entry = LogEntry(level: level, timestamp: getTime(), origin: origin)
+  # A first part in brackets replaces the label.
+  if level != lvlDebug and parts.len > 0 and
+      parts[0].startsWith("[") and parts[0].endsWith("]"):
+    entry.label = parts[0]
+    entry.message = parts[1 .. ^1].join("")
+  else:
+    entry.label = default_labels[level]
+    entry.message = parts.join("")
+
+  # Cast, as context_as_json in the dev server does: these are globals, so
+  # touching them is not provably gcsafe, but keep() does its work under
   # logger.lock. Without this, adding a warn to any {.gcsafe.} proc — the
   # dev server's request handler, a watcher thread — stops compiling.
   {.cast(gcsafe).}:
-    if logger != nil:
-      log(level, message, %*{"label": label.strip()})
-
-template with_label(default_label: string, parts: varargs[string], body: untyped) =
-  var
-    message {.inject.} = parts.join( "" )
-    label {.inject.} = default_label
-
-  let
-    contains_label = parts.len > 0 and parts[0].startsWith("[") and parts[0].endsWith("]")
-
-  if contains_label:
-    label = parts[0]
-    message = parts[1..^1].join( "" )
-
-  block:
-    body
-
-template notice*( parts: varargs[string, `$`] ) =
-  if log_level <= lvlNotice:
-    with_label(" [INFO]", parts):
-      colored_printline( BLUE, label, message);
-      record(lvlNotice, label, message)
-
-template info*( parts: varargs[string, `$`] ) =
-  if log_level <= lvlInfo:
-    with_label("    [i]", parts):
-      colored_printline( BLUE, label, message);
-      record(lvlInfo, label, message)
-
-template warn*( parts: varargs[string, `$`] ) =
-  if log_level <= lvlWarn:
-    with_label(" [WARN]", parts):
-      colored_printline( ORANGE, label, message);
-      record(lvlWarn, label, message)
-
-template error*( parts: varargs[string, `$`] ) =
-  if log_level <= lvlError:
-    with_label("[ERROR]", parts):
-      colored_printline( RED, label, message);
-      record(lvlError, label, message)
-
-template fatal*(parts: varargs[string, `$`]) =
-  if log_level <= lvlFatal:
-    with_label("[FATAL]", parts):
-      colored_printline(DARK_RED, label, message)
-      record(lvlFatal, label, message)
+    entry.context = parsing_context
+    if to_terminal:
+      renderCliEntry(entry)
+    # A debug line has never been part of a log file.
+    if logger != nil and level != lvlDebug:
+      entry.metadata = %*{"label": entry.label.strip()}
+      keep(entry)
+    if log_handler != nil:
+      entry.label = entry.label.strip()
+      log_handler(entry)
 
 template debug*( parts: varargs[string, `$`] ) =
   if log_level <= lvlDebug:
     let (filename, line, column) = instantiation_info(full_paths = true)
-    let path = filename.source_path
-    let context = get_parsing_context()
-    let context_string = " in context \"$#\" from $#($#,$#)\n"
+    emit(lvlDebug, parts,
+         "$#($#,$#)" % [filename.source_path, $line, $column])
 
-    colored_printline(
-      GREEN,
-      "[DEBUG]",
-      parts.join( "" ),
-      context_string % [context,path,$line,$column]
-    )
+template info*( parts: varargs[string, `$`] ) =
+  if log_level <= lvlInfo: emit(lvlInfo, parts)
+
+template notice*( parts: varargs[string, `$`] ) =
+  if log_level <= lvlNotice: emit(lvlNotice, parts)
+
+template warn*( parts: varargs[string, `$`] ) =
+  if log_level <= lvlWarn: emit(lvlWarn, parts)
+
+template error*( parts: varargs[string, `$`] ) =
+  if log_level <= lvlError: emit(lvlError, parts)
+
+template fatal*( parts: varargs[string, `$`] ) =
+  if log_level <= lvlFatal: emit(lvlFatal, parts)
