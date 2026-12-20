@@ -17,7 +17,8 @@ modules() {
   nim genDepend --hints:off --warnings:off --threads:on --mm:orc -p:src \
     -d:"features.markdown.regex" --nimcache:"$work/cache" "${@:2}" \
     "$work/host_of_$1.nim" > "$work/log" 2>&1 || true
-  if [ ! -s "$work/host_of_$1.dot" ]; then
+  # A program that does not compile has a graph as well, of a part of it.
+  if [ ! -s "$work/host_of_$1.dot" ] || grep -q "Error:" "$work/log"; then
     cat "$work/log" >&2
     return 1
   fi
