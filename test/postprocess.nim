@@ -3,9 +3,9 @@
 
 import std/[json, os, strutils, tempfiles, unittest]
 
-import config
-import state as state_module
-import action/internal_functions/postprocess
+import accelerate/config
+import accelerate/state as state_module
+import accelerate/action/internal_functions/postprocess
 
 suite "@postprocess":
   setup:

@@ -1,6 +1,6 @@
 import unittest, os, strutils
 
-import config
+import accelerate/config
 
 # ============================================================================
 # CLI helper function tests

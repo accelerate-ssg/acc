@@ -9,7 +9,7 @@
 import std/[unittest, json, strutils, sets, os, times, options]
 import re
 
-import types/context_store
+import accelerate/types/context_store
 import arena_context_store
 
 # --- Reference implementations (the pre-arena behavior) ---

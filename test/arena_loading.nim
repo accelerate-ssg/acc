@@ -4,10 +4,10 @@
 
 import std/[unittest, json, os, sets]
 
-import state as state_module
-import config
-import types/context_store
-import action/internal_functions/yaml_loader
+import accelerate/state as state_module
+import accelerate/config
+import accelerate/types/context_store
+import accelerate/action/internal_functions/yaml_loader
 import arena_context_store
 
 suite "Arena loading - yamlLoad":

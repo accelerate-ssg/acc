@@ -96,8 +96,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          for suite in src/portable_path.nim src/workflow_condition.nim \
-                       src/page_context.nim test/render_paths.nim \
+          for suite in src/accelerate/portable_path.nim src/accelerate/workflow_condition.nim \
+                       src/accelerate/page_context.nim test/render_paths.nim \
                        test/path_router_spec.nim test/change_sets.nim \
                        test/output_modes.nim test/build_ids.nim; do
             nim c -r --hints:off -p:src --threads:on --mm:orc --deepcopy:on \
@@ -117,7 +117,7 @@ jobs:
             flags+=(--passL:-static)
           fi
           nim c -r --hints:off -p:src --threads:on --mm:orc --deepcopy:on \
-            ${flags[@]+"${flags[@]}"} src/script/engine.nim
+            ${flags[@]+"${flags[@]}"} src/accelerate/script/engine.nim
 
       - name: Build the smoke site
         shell: bash

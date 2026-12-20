@@ -1,12 +1,12 @@
 import json, strutils, sequtils, sugar, os, sets, unittest
-import portable_path
+import accelerate/portable_path
 
-import logger
-import config
-import types/render_state
-import types/render_state/file_list
-import types/render_state/file_router
-import page_context
+import accelerate/logger
+import accelerate/config
+import accelerate/types/render_state
+import accelerate/types/render_state/file_list
+import accelerate/types/render_state/file_router
+import accelerate/page_context
 import arena_context_store
 
 # ============================================================================

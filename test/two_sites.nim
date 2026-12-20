@@ -4,7 +4,7 @@
 import std/[algorithm, envvars, json, os, osproc, sequtils, strutils, tempfiles, unittest]
 
 import accelerate
-from logger import nil
+from accelerate/logger import nil
 
 const config_source = """
 manifest_version: v1

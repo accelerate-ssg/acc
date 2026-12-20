@@ -3,8 +3,8 @@
 
 import std/[unittest, os, osproc, times, json, sequtils, strutils, algorithm]
 
-import config
-import change_set
+import accelerate/config
+import accelerate/change_set
 import acc/changes
 
 proc scratchRepo(site = ""): string =

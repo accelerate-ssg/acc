@@ -4,7 +4,7 @@ How a post-processing pass says which elements it is about, what the
 implementation understands today, and what the parts it does not
 understand would cost.
 
-The companion to `src/types/html/`: `document.nim` holds a rendered page
+The companion to `src/accelerate/types/html/`: `document.nim` holds a rendered page
 as a flat token array, `tags.nim` and `attrs.nim` are the vocabularies,
 and `selector.nim` is this.
 

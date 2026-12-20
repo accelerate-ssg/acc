@@ -9,8 +9,8 @@
 
 import std/[os, osproc, streams, strutils, times]
 
-import config
-import change_set
+import ../accelerate/config
+import ../accelerate/change_set
 
 proc git(root: string, args: varargs[string]): tuple[output, errors: string, code: int] =
   ## execCmdEx reads its output line by line, and on Windows that stops at

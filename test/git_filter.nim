@@ -5,8 +5,8 @@ import std/[unittest, os, osproc, strutils, json, sets, tables, times, options]
 
 import pitchfork/liquid_lib
 import arena_context_store
-import plugins/git_filter
-import types/context_store
+import accelerate/plugins/git_filter
+import accelerate/types/context_store
 
 proc start_build(store: ContextStore, root: string) =
   ## As a build does, and then stay in the step, where the filter can be used.

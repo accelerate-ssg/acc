@@ -3,10 +3,10 @@
 
 import std/[unittest, os, sequtils, strutils, times]
 
-import config
-import state as state_module
-import output
-import action/internal_functions/copy
+import accelerate/config
+import accelerate/state as state_module
+import accelerate/output
+import accelerate/action/internal_functions/copy
 
 proc site_state(root: string, mode: OutputMode): State =
   result = State(config: Config(outputMode: mode), context: newContextStore())

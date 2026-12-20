@@ -3,12 +3,13 @@
 
 import std/[json, options, os, sequtils, times]
 
-import accelerate
-import logger
-import config
-import acc/[changes, cli]
-import action/[clean, dev_server, init, run_workflow]
-import types/render_state/file_list
+import ./accelerate
+import ./accelerate/logger
+import ./accelerate/config
+import ./acc/[changes, cli]
+import ./accelerate/action/run_workflow
+import ./acc/[clean, dev_server, init]
+import ./accelerate/types/render_state/file_list
 
 proc ctrl_c_handler() {.noconv.} =
   notice "Force quit."

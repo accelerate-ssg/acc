@@ -3,9 +3,9 @@
 
 import std/[json, os, strtabs, strutils, tempfiles, unittest]
 
-import logger as logging
-import run_command
-import script/engine
+import accelerate/logger as logging
+import accelerate/run_command
+import accelerate/script/engine
 
 # Windows starts a command without a shell, and these are its shell's.
 const shell = when defined(windows): "cmd /c " else: ""

@@ -11,14 +11,14 @@
 
 import std/[json, os, times, options]
 
-import logger
-import config
-import state as state_module
-import build_id
-import change_set
-import action/build
-import action/internal_functions/yaml_loader
-import plugins/[registry, mustache_engine, liquid_engine]
+import ./accelerate/logger
+import ./accelerate/config
+import ./accelerate/state as state_module
+import ./accelerate/build_id
+import ./accelerate/change_set
+import ./accelerate/action/build
+import ./accelerate/action/internal_functions/yaml_loader
+import ./accelerate/plugins/[registry, mustache_engine, liquid_engine]
 
 export BuildFailure, BuildResult, build.failed
 export Config, Directories, OutputMode, SiteError

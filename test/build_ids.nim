@@ -5,13 +5,13 @@
 import std/[unittest, os, osproc, options, sequtils, strutils]
 
 import accelerate
-import config
-import state
-import build_id
-import change_set
+import accelerate/config
+import accelerate/state
+import accelerate/build_id
+import accelerate/change_set
 import acc/changes
-import action/clean
-import plugins/[registry, shared_types]
+import acc/clean
+import accelerate/plugins/[registry, shared_types]
 
 var
   root: string

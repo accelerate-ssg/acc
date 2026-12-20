@@ -4,7 +4,7 @@
 import std/[json, os, streams, strutils, terminal, unittest]
 
 # Read before anything below has had a chance to set the logger up.
-import logger as logging
+import accelerate/logger as logging
 let
   level_on_import = get_log_level()
   true_color_on_import = isTrueColorSupported()

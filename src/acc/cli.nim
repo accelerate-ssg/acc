@@ -3,8 +3,8 @@
 import std/[options, os, sequtils, strutils]
 import docopt
 
-import accelerate
-from version import application_version
+import ../accelerate
+from ./version import application_version
 
 const help = """
 accelerate - static site generator
