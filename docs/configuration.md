@@ -232,18 +232,64 @@ A `script` path is resolved against `directories.scripts` unless it is
 absolute. The script receives the build context, and the changes it makes to
 it are merged back after it has run.
 
-Scripts run through a script runner, a library acc loads at startup from a
-`script_runners/` directory in the directory acc is started from.
+JavaScript is built into acc, so a `.js` or `.mjs` script needs nothing
+installed. The engine is [QuickJS-ng](https://github.com/quickjs-ng/quickjs)
+and runs current JavaScript. It is not Node: there is no `require`, no
+`process` and no `fetch`, and a script is one file, so `import` fails.
+
+```js
+// .acc/scripts/generate_feed.js
+context.feed = context.posts
+  .filter((post) => !post.draft)
+  .map(({ title, slug }) => ({ title, url: `/posts/${slug}.html` }));
+
+console.log(`${context.feed.length} posts in the feed`);
+```
+
+A `.js` file runs as a plain script and an `.mjs` file as a module, which is
+in strict mode and may use `await` at the top level. Both have these globals:
+
+| Name | What it does |
+|---|---|
+| `context` | The site's state: everything the content files and earlier steps put there. Change it in place. |
+| `console.log`, `console.warn`, `console.error` | Write to acc's log. Objects are written as JSON. |
+| `readFile(path)` | The text of a file. |
+| `writeFile(path, text)` | Writes a file, and creates its directory if there is none. Answers `true`. |
+| `exec(command)` | Runs a command with its output going to the terminal, and answers the exit code. |
+| `execOutput(command)` | Runs a command and answers `{ output, exitCode }`. |
+
+Paths and commands are relative to the directory acc was started from, as for
+a [command](#commands). `readFile` and `writeFile` work with UTF-8 text, so
+use a command to move other files around. A command that exits with an error
+does not fail the script. Check the exit code and `throw` if it should.
+On Windows `exec` and `execOutput` start a program without a shell, so write
+`cmd /c` in front of a command that needs one.
+
+`context` behaves like an ordinary object, but nothing in it is read until the
+script asks for it. `context.site.name` reads those two keys and no others, so
+a script is not slowed down by content it does not use. Loops, destructuring,
+spread, `JSON.stringify` and the array methods all work.
+
+The changes are written when the script has ended, and a script that fails
+writes none of them. Each top-level key that was changed is written whole, as
+JSON would hold it: a `Date` becomes its ISO string, and `undefined`,
+functions and `NaN` become `null`. A key that is deleted keeps the value it
+had, so set it to `null` to clear it. `context` can hold values but not
+getters, and it cannot be frozen.
+
+Each script step starts afresh: nothing but `context` is carried from one to the
+next.
 
 A script step fails, like any other step, when the script file does not
-exist, when there is no runner for its extension, or when the script raises
-an error:
+exist, when it is not a `.js` or `.mjs` file, or when the script raises an
+error. An error in JavaScript is logged with its stack trace, and that
+includes a promise that is rejected and never handled:
 
 ```
 Error: unhandled exception: Script not found: /path/to/site/.acc/scripts/generate_feed.js [IOError]
 ```
 
-`.nims` scripts are not supported yet, so a step naming one fails too.
+To run a program in another language, use a [command](#commands).
 
 ### Settings that are accepted but not used yet
 

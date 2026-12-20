@@ -103,6 +103,21 @@ jobs:
               --passC:-Wno-incompatible-pointer-types --passL:-static "$suite"
           done
 
+      # Without -d:release, so that a value the engine still holds when it is
+      # closed fails the run.
+      - name: Test the script engine
+        shell: bash
+        run: |
+          flags=()
+          if [ "${{ runner.os }}" != "macOS" ]; then
+            flags+=(--passC:-Wno-incompatible-pointer-types)
+          fi
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            flags+=(--passL:-static)
+          fi
+          nim c -r --hints:off -p:src --threads:on --mm:orc --deepcopy:on \
+            ${flags[@]+"${flags[@]}"} src/script/engine.nim
+
       - name: Build the smoke site
         shell: bash
         run: |
