@@ -86,6 +86,12 @@ proc stepKind*(step: Step): string =
   if step.command != "": return "command"
   return "unknown"
 
+proc stepLabel*(step: Step): string =
+  ## What a step is called in the log and in the dependency records.
+  if step.module != "": step.module
+  elif step.script != "": step.script
+  else: step.command
+
 proc isLeaf*(workflow: Workflow): bool =
   workflow.steps.len > 0
 

@@ -2,7 +2,6 @@ import std/[os, json, strutils, tables]
 import portable_path
 import pitchfork/mustache_lib
 
-import global_state
 import config
 import state as state_module
 import logger
@@ -60,7 +59,7 @@ proc run(step: Step, state: State) =
 
     if render_item.source_path.matches(stepGlob) and
        state.should_render(render_item, step.module):
-      let destination_path = state.config.directories.destination / render_item.output_path
+      let destination_path = state.output_path(render_item.output_path)
 
       if not destination_path.parentDir.dirExists():
         destination_path.parentDir.createDir()
@@ -82,6 +81,8 @@ proc run(step: Step, state: State) =
         error "Failed rendering ", render_item.source_path, " -> ",
           render_item.output_path, ": ", e.msg
         failed.add(render_item.output_path)
+        state.failures.add(BuildFailure(step: step.stepLabel,
+          page: render_item.output_path, message: e.msg))
 
   if failed.len > 0:
     raise newException(ValueError, $failed.len & " page(s) failed to render: " &

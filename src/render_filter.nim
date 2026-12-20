@@ -85,9 +85,7 @@ proc ensure_render_filter*(state: State, step: Step) =
   ## against the previous build restricted to this step's templates.
   state.compute_stale()
 
-  let
-    step_glob = step.glob()
-    destination = state.config.directories.destination
+  let step_glob = step.glob()
 
   # Changed templates render all their pages.
   if state.changed_sources.len > 0:
@@ -124,7 +122,7 @@ proc ensure_render_filter*(state: State, step: Step) =
         state.render_filter.pages.incl(output)
 
     for output in removed:
-      let path = destination / output
+      let path = state.output_path(output)
       if path.fileExists:
         removeFile(path)
         notice "Removed page: ", output

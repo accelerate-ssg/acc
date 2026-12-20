@@ -19,7 +19,7 @@
 ## gets a global scope of its own, and the functions that reach the file
 ## system and the shell exist only there.
 
-import std/[json, math, os, osproc, sets, strtabs, strutils, tables]
+import std/[json, math, os, sets, strutils, tables]
 
 import quickjs
 import logger
@@ -67,7 +67,7 @@ type
     state_root: JSValue  ## undefined until `context` is used
     replacement: JSValue ## what a script assigned to `context` itself
     changed_keys: HashSet[string] ## of the root
-    command_env: StringTableRef ## for the commands a script runs
+    commands: CommandSetup ## for what a script runs, reads and writes
     exact: Table[(StateNode, string), JsonNode]
       ## Numbers JavaScript cannot tell from others, to be written unchanged.
 
@@ -1076,7 +1076,8 @@ proc read_file(ctx: ptr JSContext, this: JSValue, argc: cint,
   var path: string
   if not ctx.string_argument(argv[0], "the path", path):
     return JS_EXCEPTION
-  guarded(ctx): ctx.new_string(readFile(path))
+  guarded(ctx):
+    ctx.new_string(readFile(ctx.engine_of.commands.resolve(path)))
 
 proc write_file(ctx: ptr JSContext, this: JSValue, argc: cint,
                 argv: JSArguments): JSValue {.cdecl, raises: [].} =
@@ -1085,6 +1086,7 @@ proc write_file(ctx: ptr JSContext, this: JSValue, argc: cint,
       not ctx.string_argument(argv[1], "the content", content):
     return JS_EXCEPTION
   guarded(ctx):
+    let path = ctx.engine_of.commands.resolve(path)
     let dir = path.parentDir
     if dir != "":
       createDir(dir)
@@ -1097,7 +1099,7 @@ proc exec(ctx: ptr JSContext, this: JSValue, argc: cint,
   if not ctx.string_argument(argv[0], "the command", command):
     return JS_EXCEPTION
   guarded(ctx): JS_NewInt32(ctx,
-    run_command(command, ctx.engine_of.command_env).int32)
+    run_command(command, ctx.engine_of.commands).int32)
 
 proc exec_output(ctx: ptr JSContext, this: JSValue, argc: cint,
                  argv: JSArguments): JSValue {.cdecl, raises: [].} =
@@ -1105,7 +1107,7 @@ proc exec_output(ctx: ptr JSContext, this: JSValue, argc: cint,
   if not ctx.string_argument(argv[0], "the command", command):
     return JS_EXCEPTION
   guarded(ctx):
-    let (output, exit_code) = execCmdEx(command, env = ctx.engine_of.command_env)
+    let (output, exit_code) = command_output(command, ctx.engine_of.commands)
     let answer = JS_NewObject(ctx)
     discard JS_SetPropertyStr(ctx, answer, "output", ctx.new_string(output))
     discard JS_SetPropertyStr(ctx, answer, "exitCode",
@@ -1358,17 +1360,17 @@ proc run*(pass: Pass, host: PageHost, info: PageInfo) =
   JS_FreeValue(ctx, engine.settle(ctx, pass.state.path, returned))
 
 proc run_script*(engine: ScriptEngine, path, source: string,
-                 state: StateHost, env: StringTableRef = nil): JsonNode {.discardable.} =
+                 state: StateHost, commands = CommandSetup()): JsonNode {.discardable.} =
   ## A `script:` step: runs once, with `state` as the global `context`. When
   ## it has ended without an error, `state.write` is called once with the
   ## top-level keys it changed, if there are any.
   ##
   ## Answers the value of the script's last statement, for the log, or null
   ## when that is an object. `.mjs` is run as a module, and anything else as
-  ## a plain script. `env` is the environment its commands are started with,
-  ## in place of the process's.
+  ## a plain script. `commands` says where its relative paths start, and how
+  ## its commands are run.
   engine.enter()
-  engine.command_env = env
+  engine.commands = commands
   let ctx = engine.new_context()
   defer: JS_FreeContext(ctx)
   let global = JS_GetGlobalObject(ctx)

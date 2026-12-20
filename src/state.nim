@@ -1,6 +1,7 @@
-import std/[envvars, json, sets, strtabs, strutils]
+import std/[envvars, json, os, sets, strtabs, strutils]
 
 import config
+import run_command
 import types/render_state
 import types/context_store
 export render_state
@@ -9,6 +10,12 @@ export context_store
 type
   ContextKeyFormatError* = object of ValueError
   ContextNodeAssignmentError* = object of ValueError
+
+  BuildFailure* = object
+    step*: string     ## the module, script or command, or empty when the
+                      ## build failed outside of one
+    page*: string     ## the output path, when it was one page that failed
+    message*: string
 
   RenderFilter* = object
     ## Which pages the engines should render this build.
@@ -63,6 +70,8 @@ type
     ## page ceased to exist — together, the deploy manifest.
     rendered_outputs*: seq[string]
     removed_outputs*: seq[string]
+    ## What went wrong in this build, see run_workflow.nim.
+    failures*: seq[BuildFailure]
     ## Script consumers that have run this build, whose records a second
     ## step using the same script on the same page adds to.
     tracked_scripts*: HashSet[string]
@@ -72,10 +81,14 @@ type
     ## own environment. Nil until the first one. Conditions read it and
     ## commands are started with it.
     env*: StringTableRef
-    ## Also set them in the process itself, where everything in it and every
-    ## other site sees them. Right for the command line, where the site is
-    ## all the process does.
-    exports_env*: bool
+    ## Where commands and scripts run, and what a path relative to neither
+    ## the site nor one of its directories is relative to. The process's own
+    ## directory when empty.
+    working_directory*: string
+    ## This site is all the process does, as under the `acc` command. The
+    ## variables above are then set in the process too, and commands use its
+    ## streams. A program with several sites must not have either.
+    owns_process*: bool
 
 proc should_render*(state: State, item: RenderStateItem, module: string): bool =
   ## Whether an engine should render this page under the current filter.
@@ -83,15 +96,32 @@ proc should_render*(state: State, item: RenderStateItem, module: string): bool =
     module in state.render_filter.modules_all or
     item.output_path in state.render_filter.pages
 
-proc command_env*(state: State): StringTableRef =
-  ## The environment to start a command with, or nil when it is the
+const env_mode = when defined(windows): modeCaseInsensitive else: modeCaseSensitive
+
+proc set_env*(state: State, key, value: string) =
+  if state.env == nil:
+    state.env = newStringTable(env_mode)
+  state.env[key] = value
+  if state.owns_process:
+    putEnv(key, value)
+
+proc commands*(state: State): CommandSetup =
+  ## How this site's commands are run. The environment is nil when it is the
   ## process's own.
-  if state.env == nil or state.exports_env:
-    return nil
-  result = newStringTable(when defined(windows): modeCaseInsensitive
-                          else: modeCaseSensitive)
-  for key, value in envPairs(): result[key] = value
-  for key, value in state.env: result[key] = value
+  result = CommandSetup(directory: state.working_directory,
+                        own_streams: state.owns_process)
+  if state.env != nil and not state.owns_process:
+    result.env = newStringTable(env_mode)
+    for key, value in envPairs(): result.env[key] = value
+    for key, value in state.env: result.env[key] = value
+
+proc resolve*(state: State, path: string): string =
+  if state.working_directory == "" or path.isAbsolute: path
+  else: state.working_directory / path
+
+proc output_path*(state: State, output: string): string =
+  ## Where an output file is, given its path in the destination.
+  state.resolve(state.config.directories.destination / output)
 
 proc `{}=`*(state: State, keys: varargs[string], value: JsonNode) =
   state.context.setAccPath(keys, value)

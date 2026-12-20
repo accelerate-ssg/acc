@@ -3,13 +3,13 @@ import portable_path
 
 import logger
 
-import global_state
+import state as state_module
 import config
 import output
 import action/internal_functions/step_helpers
 import types/render_state/file_list
 
-proc run*(step: Step) =
+proc run*(step: Step, state: State) =
   let
     glob = step.glob()
     source_directory = state.config.directories.src
@@ -26,7 +26,7 @@ proc run*(step: Step) =
   for absolute_path in walk_dir_rec( source_directory ):
     let
         relative_path = absolute_path.relative_to( source_directory )
-        destination_path = destination_directory / relative_path
+        destination_path = state.output_path(relative_path)
 
     if relative_path.matches(glob) and
        not blacklist.anyIt(relative_path.matches(it)):
@@ -58,7 +58,7 @@ proc run*(step: Step) =
   for (source, output) in state.context.previous_outputs:
     if not source.matches(glob) or output in present:
       continue
-    let stale = destination_directory / output
+    let stale = state.output_path(output)
     if stale.fileExists:
       removeFile(stale)
       notice "Removed asset: ", output

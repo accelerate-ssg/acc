@@ -68,7 +68,10 @@ proc condition_tokens(condition: string, env: StringTableRef): seq[string] =
   if in_token:
     result.add(token)
 
-proc evaluateCondition*(condition: string, env: StringTableRef = nil): bool =
+proc evaluateCondition*(condition: string, env: StringTableRef = nil,
+                        directory = ""): bool =
+  ## A relative path in a file test starts in `directory`, or where the process
+  ## is when that is empty.
   if condition.strip == "":
     return true
 
@@ -81,12 +84,14 @@ proc evaluateCondition*(condition: string, env: StringTableRef = nil): bool =
     tokens[0].len > 0
   of 2:
     let operand = tokens[1]
+    template path(): string =
+      if directory == "" or operand.isAbsolute: operand else: directory / operand
     case tokens[0]
     of "-n": operand.len > 0
     of "-z": operand.len == 0
-    of "-e": operand.fileExists or operand.dirExists
-    of "-f": operand.fileExists
-    of "-d": operand.dirExists
+    of "-e": path.fileExists or path.dirExists
+    of "-f": path.fileExists
+    of "-d": path.dirExists
     else: unsupported()
   of 3:
     case tokens[1]
@@ -141,6 +146,14 @@ when isMainModule:
       check evaluateCondition("-d " & get_temp_dir())
       check not evaluateCondition("-f " & get_temp_dir())
       check not evaluateCondition("-e " & (get_temp_dir() / "acc_condition_missing"))
+
+    test "file tests start in the site's working directory":
+      let dir = get_temp_dir() / "acc_condition_dir"
+      createDir(dir / "inner")
+      defer: removeDir(dir)
+      check evaluateCondition("-d inner", directory = dir)
+      check evaluateCondition("-e " & dir, directory = "/nowhere")
+      check not evaluateCondition("-d inner")
 
     test "anything else is refused":
       expect ValueError: discard evaluateCondition("$ACC_CONDITION_TEST -eq 1")

@@ -36,7 +36,7 @@ proc run*(step: Step, state: State) =
   var paths: seq[string]
   for name in names:
     let path = if name.isAbsolute: name
-               else: state.config.directories.scripts / name
+               else: state.resolve(state.config.directories.scripts / name)
     if not path.fileExists:
       raise newException(IOError, "Script not found: " & path)
     paths.add path
@@ -71,7 +71,7 @@ proc run*(step: Step, state: State) =
   # being finished; the step fails at the end and names them all.
   for output in pages:
     let
-      path = state.config.directories.destination / output
+      path = state.output_path(output)
       info = PageInfo(path: url_path(output), output: output, options: options,
                       context: context)
     try:
@@ -98,6 +98,7 @@ proc run*(step: Step, state: State) =
       if e of ScriptError and (ref ScriptError)(e).stacktrace != "":
         error (ref ScriptError)(e).stacktrace
       failed.add output
+      state.failures.add BuildFailure(step: step.stepLabel, page: output, message: e.msg)
 
   for i, path in paths:
     info path.extractFilename, ": ", $pages.len, " page(s) in ",

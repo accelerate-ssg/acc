@@ -14,5 +14,5 @@ var state* = State(
   source_files: @[],
   current_step: Step(),
   current_workflow: Workflow(),
-  exports_env: true
+  owns_process: true
 )

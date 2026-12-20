@@ -1,4 +1,4 @@
-import os, json, strtabs, strutils, times, options
+import os, json, strutils, times, options
 import portable_path
 
 import logger
@@ -23,12 +23,7 @@ proc setWorkflowEnv(state: State, workflow: Workflow) =
   for envEntry in workflow.env:
     let parts = envEntry.split('=', 1)
     if parts.len == 2:
-      if state.env == nil:
-        state.env = newStringTable(when defined(windows): modeCaseInsensitive
-                                   else: modeCaseSensitive)
-      state.env[parts[0].strip] = parts[1].strip
-      if state.exports_env:
-        putEnv(parts[0].strip, parts[1].strip)
+      state.set_env(parts[0].strip, parts[1].strip)
 
 proc runModuleStep(step: Step, state: State) =
   let moduleName = step.module.strip
@@ -45,7 +40,7 @@ proc runModuleStep(step: Step, state: State) =
   # Built-in modules
   case name:
   of "copy":
-    copy.run(step)
+    copy.run(step, state)
   of "yaml":
     yaml_loader.run(step, state)
   of "markdown":
@@ -59,7 +54,7 @@ proc runCommandStep(step: Step, state: State) =
   let command = step.command
   notice "Running command: ", command
 
-  let exitCode = run_command(command, state.command_env)
+  let exitCode = run_command(command, state.commands)
   if exitCode != 0:
     let msg = "Command failed with exit code " & $exitCode & ": " & command
     if step.onFailure.isSome and step.onFailure.get == "continue":
@@ -72,7 +67,7 @@ proc runScriptStep(step: Step, state: State) =
   notice "Running script: ", scriptPath
 
   let resolvedPath = if scriptPath.isAbsolute: scriptPath
-                     else: state.config.directories.scripts / scriptPath
+                     else: state.resolve(state.config.directories.scripts / scriptPath)
 
   if not resolvedPath.fileExists:
     raise newException(IOError, "Script not found: " & resolvedPath)
@@ -85,7 +80,7 @@ proc runScriptStep(step: Step, state: State) =
     try:
       let value = engine.run_script(resolvedPath, readFile(resolvedPath),
                                     new_state_host(state.context, writable = true),
-                                    state.command_env)
+                                    state.commands)
       debug "Script result: ", $value
     except ScriptError as e:
       error e.stacktrace
@@ -94,18 +89,15 @@ proc runScriptStep(step: Step, state: State) =
     raise newException(ValueError,
       "Only .js and .mjs scripts can be run: " & resolvedPath)
 
-proc stepLabel(step: Step): string =
-  if step.module != "": step.module
-  elif step.script != "": step.script
-  else: step.command
-
 proc runStep*(step: Step, state: State) =
   if step.comment != "":
     info step.comment
 
   state.current_step = step
 
-  let startTime = cpuTime()
+  let
+    startTime = cpuTime()
+    failures_before = state.failures.len
 
   # Attribute the step's context accesses to a step-level consumer.
   # Finer consumers (one per loaded file, later one per rendered page)
@@ -129,7 +121,11 @@ proc runStep*(step: Step, state: State) =
     # workflow.
     if step.onFailure.isSome and step.onFailure.get == "continue":
       warn "Step failed, continuing: ", stepLabel(step), ": ", e.msg
+      state.failures.setLen(failures_before)
     else:
+      # Nothing is there when it was not single pages that failed.
+      if state.failures.len == failures_before:
+        state.failures.add(BuildFailure(step: stepLabel(step), message: e.msg))
       raise
   finally:
     state.context.untrack()
@@ -142,7 +138,7 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
   notice indent, "Workflow: ", workflow.name
 
   # Evaluate condition
-  if not evaluateCondition(workflow.`if`, state.env):
+  if not evaluateCondition(workflow.`if`, state.env, state.working_directory):
     info indent, "Condition not met, skipping: ", workflow.`if`
     return
 
