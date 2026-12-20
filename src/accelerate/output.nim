@@ -76,7 +76,15 @@ proc write_output*(state: State, path, content: string) =
 proc add_page*(state: State, output: string, html: sink string) =
   ## A finished page, for `write_pages` to write. It takes the place of one
   ## that another step rendered to the same path.
-  state.pages[output] = html
+  ##
+  ## A string that was added to has room for more, up to as much again. All the
+  ## pages of a build are held at once, so each is kept without that.
+  if html.capacity > html.len + html.len div 8:
+    var exact = newStringOfCap(html.len)
+    exact.add(html)
+    state.pages[output] = exact
+  else:
+    state.pages[output] = html
   state.produced_outputs.incl(output)
 
 proc write_pages*(state: State) =
