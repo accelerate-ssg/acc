@@ -37,6 +37,8 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/script_state.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/log_entries.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/two_sites.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/output_modes.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/build_ids.nim
 
 # Run template engine tests (from the pitchfork/ directory)
 nim c -r -p:src src/liquid_lib.nim
@@ -56,7 +58,7 @@ same commit:
 | `docs/content.md` | `src/action/internal_functions/yaml_loader.nim`, `key_stack.nim` |
 | `docs/routing.md` | `src/types/render_state/`, `test/path_router_spec.nim` |
 | `docs/templates.md` | `src/plugins/`, `src/page_context.nim` |
-| `docs/builds.md` | `src/action/build.nim`, `src/action/dev_server.nim`, `src/change_set.nim`, `src/render_filter.nim` |
+| `docs/builds.md` | `src/action/build.nim`, `src/action/dev_server.nim`, `src/change_set.nim`, `src/render_filter.nim`, `src/output.nim`, `src/build_id.nim` |
 | `docs/library.md` | `src/state.nim`, `src/logger.nim`, `src/global_state.nim`, `src/run_command.nim` |
 
 Examples in the docs use generic data (`posts`, `products`, `brands`), never
@@ -182,6 +184,17 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   `compute_stale` turns back into the page to render. An engine may cache
   what it read for one `Pass.run` only: a hit on a later page would be a
   read that page never recorded
+
+**Output** (`src/output.nim`, `src/build_id.nim`):
+- Every module that writes site output goes through `write_output` or
+  `copy_output`, the only code that knows the output mode: `overwrite` (the
+  default for `acc dev`) or `rename` (the rest)
+- `context.cache` describes one output directory. A build that saves it writes
+  the same random id to `<work>/build-id` and `<destination>.build-id`, and a
+  process loads the cache only while they agree. Both are deleted before a
+  build or `acc run` writes output, and renewed only when the output is
+  complete (`state.output_complete`): after a failed build a selective one is
+  not enough
 
 **File Watcher** (`src/fswatch.nim`):
 - Native implementation using platform-specific APIs (FSEvent on macOS, inotify on Linux)

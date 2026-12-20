@@ -1,5 +1,6 @@
 import logger
 import global_state
+import build_id
 import action/run_workflow
 
 proc run*( state: State ) =
@@ -10,6 +11,10 @@ proc run*( state: State ) =
 
   notice "Running workflow: ", workflow_name
   try:
-    runWorkflowByName(state, workflow_name)
+    let workflow = findWorkflow(state.config, workflow_name)
+    # Writes output without saving the cache, which then no longer describes
+    # the output directory.
+    state.config.remove_build_id()
+    runWorkflow(state, workflow)
   except KeyError:
     error "Workflow '", workflow_name, "' not found in config"

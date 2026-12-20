@@ -5,6 +5,7 @@ import global_state
 import config
 import state as state_module
 import logger
+import output
 import plugins/shared_types
 import action/internal_functions/step_helpers
 import render_filter
@@ -99,7 +100,7 @@ proc run(step: Step, state: State) =
 
         let output = compiled[render_item.source_path].render(
           state.context.arena, state.context.root, overlays, partials)
-        writeFile(destination_path, output)
+        state.write_output(destination_path, output)
         state.rendered_outputs.add(render_item.output_path)
       except CatchableError as e:
         error "Failed rendering ", render_item.source_path, " -> ",

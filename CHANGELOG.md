@@ -15,13 +15,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A script reads the build context as it asks for it instead of getting a copy
   of all of it, and its changes are written in one go when it has ended. A
   script that fails writes none of them.
-
 - `@postprocess`, a module that runs JavaScript over the pages a build has
   rendered: it selects elements with CSS selectors, reads and changes their
   attributes and adds markup around them. Whatever no script touched is
   written byte for byte as the template made it. The scripts read the build
   context too, and a page is rendered again when something its script read
   has changed.
+- `--output MODE` picks how output files are written. `rename` writes a new
+  file beside the target and renames it over, so an output file that is
+  read-only or hardlinked into an earlier release is replaced and the release
+  keeps its content. `overwrite` writes in place. What `command:` and
+  `script:` steps write is not affected.
+- A build id ties the cache to the output directory it describes. It is
+  written to the work directory and next to the output directory, as
+  `public.build-id` for a `destination` of `public`; add that file to
+  `.gitignore`. When the two differ or one is missing, acc ignores the cache
+  and builds everything, whichever `--using` was asked for. That covers a work
+  directory used with another output directory, and the build after one that
+  failed, was interrupted, or ran with `--no-cache` or as `acc run`.
+  `acc clean` removes the file.
+
+### Changed
+
+- `acc build` and `acc run` write with `rename`; `acc dev` still overwrites.
+- `--using=git` builds everything when there is no cached build to continue
+  from. It used to render only the changed templates' pages, and the build
+  after it took the rest for rendered. With `--no-cache` it still narrows.
+- The first build after upgrading is a full one, since the existing cache has
+  no build id.
 
 ### Fixed
 

@@ -43,6 +43,7 @@ proc `%`*(c: Config): JsonNode =
     "manifest_version": c.manifestVersion,
     "action": $c.action,
     "log_level": $c.logLevel,
+    "output": $c.outputMode,
     "directories": %c.directories,
   }
   if c.runWorkflow != "": result["run_workflow"] = %c.runWorkflow

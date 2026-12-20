@@ -47,6 +47,10 @@ type
     ## Whether a previous build's records exist to narrow against — from a
     ## loaded cache or an earlier build in this process.
     has_previous_build*: bool
+    ## Whether the output directory holds everything the context describes:
+    ## a full build has succeeded, here or before the loaded cache was saved,
+    ## and no build has failed since.
+    output_complete*: bool
     ## Computed lazily at the first engine step; see render_filter.nim.
     render_filter*: RenderFilter
     render_filter_ready*: bool

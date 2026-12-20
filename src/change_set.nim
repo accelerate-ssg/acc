@@ -21,6 +21,7 @@ import std/[os, osproc, streams, strutils, times]
 
 import logger
 import config
+import build_id
 import types/render_state/file_list
 import portable_path
 
@@ -131,7 +132,8 @@ proc classify*(cfg: Config, change_set: ChangeSet): BuildDecision =
   ## Decide what a change set means. Template and content changes are
   ## selective — the render filter narrows them to pages. Only changes
   ## the dependency tracking cannot see (partials, config, anything else
-  ## in the project) render everything.
+  ## in the project) render everything. The build id is acc's own file
+  ## and counts as no change at all.
   if change_set.full:
     return BuildDecision(full: true, reason: "full build requested")
 
@@ -143,6 +145,7 @@ proc classify*(cfg: Config, change_set: ChangeSet): BuildDecision =
     content = cfg.directories.content
 
   for path in change_set.changed:
+    if cfg.is_build_id(path): continue
     if src != "" and path.isRelativeTo(src):
       let relative = path.relative_to(src)
       if cfg.is_partial(relative):
@@ -157,6 +160,7 @@ proc classify*(cfg: Config, change_set: ChangeSet): BuildDecision =
         reason: "project file changed: " & path.extractFilename)
 
   for path in change_set.removed:
+    if cfg.is_build_id(path): continue
     if src != "" and path.isRelativeTo(src):
       result.removed_sources.add(path.relative_to(src))
     elif content != "" and path.isRelativeTo(content):
