@@ -5,6 +5,7 @@ import global_state
 import logger
 import config
 import change_set
+import build_id
 import action/[build,test,clean,run,dev_server,init,run_workflow]
 import action/internal_functions/yaml_loader
 import types/render_state/file_list
@@ -85,12 +86,23 @@ proc main() =
     of "", "full":
       state.build()
     of "git":
-      state.build(gitChangeSet(state.config, state.config.changeSince))
+      if state.config.useCache and state.config.keeps_build_id and
+         cached_stamp.isNone:
+        # Nothing tells what the output directory holds, so there is nothing
+        # to narrow against.
+        notice "Building everything: no previous build to continue from."
+        state.build()
+      else:
+        state.build(gitChangeSet(state.config, state.config.changeSince))
     of "mtime":
-      if cached_stamp.isNone:
+      if cached_stamp.isSome:
+        state.build(mtimeChangeSet(state.config, cached_stamp.get, loaded_content()))
+      elif state.has_context_cache:
+        notice "Building everything: no previous build to continue from."
+        state.build()
+      else:
         error "--using=mtime compares against a cached previous build, and there is none yet."
         quit(1)
-      state.build(mtimeChangeSet(state.config, cached_stamp.get, loaded_content()))
     else:
       error "Unknown change strategy: ", state.config.changeStrategy,
         " (expected full, git or mtime)"

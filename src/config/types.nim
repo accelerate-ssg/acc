@@ -7,6 +7,10 @@ type
     lvlAll, lvlDebug, lvlInfo, lvlNotice,
     lvlWarn, lvlError, lvlFatal, lvlNone
 
+  OutputMode* = enum
+    ## How output files are written, see output.nim.
+    OutputRename = "rename", OutputOverwrite = "overwrite"
+
   Step* = object
     ## Accepted and not yet implemented: `dependsOn` and `timeout` are
     ## parsed, validated and serialized, but run_workflow.nim runs steps in
@@ -69,6 +73,9 @@ type
     ## first free port at or above the default, so several sites can be
     ## served at once; an explicit value is used as given or not at all.
     devPort*: Option[int]
+    ## From `--output`, otherwise overwrite for `acc dev` and rename for the
+    ## rest.
+    outputMode*: OutputMode
     directories*: Directories
     workflows*: seq[Workflow]
     genericConfig*: JsonNode

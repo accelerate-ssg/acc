@@ -24,6 +24,7 @@ import global_state
 import logger
 import build
 import change_set
+import build_id
 import portable_path
 import fswatch
 
@@ -276,6 +277,10 @@ proc watch_for_changes(channel: ptr Channel[Event]) {.async.} =
       removed = initOrderedSet[string]()
     for event in events:
       let full = absolutePath(event.path)
+      # Every rebuild writes the id, inside src when the output directory is,
+      # and would set off the next one.
+      if state.config.is_build_id_event(full):
+        continue
       # A rename arrives as two events, the old path and the new one — on
       # inotify and the Windows backend as a matter of course. Classifying
       # both as changes left the vanished old path out of `removed`, so the
@@ -287,6 +292,9 @@ proc watch_for_changes(channel: ptr Channel[Event]) {.async.} =
         removed.incl(full)
       else:
         changed.incl(full)
+
+    if changed.len == 0 and removed.len == 0:
+      continue
 
     debug "Change detected: ", (changed.toSeq & removed.toSeq).join(", ")
     rebuild(ChangeSet(changed: changed.toSeq, removed: removed.toSeq))

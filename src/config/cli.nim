@@ -34,6 +34,10 @@ Build/Dev options:
   --no-cache             Do not load or save the persisted build context
                          (it lives in the work directory and is what
                          selective rebuilds and --using=mtime build on)
+  --output MODE          How to write output files: overwrite writes them in
+                         place, rename writes a new file and renames it over
+                         the old one. `acc dev` overwrites unless told
+                         otherwise, every other command renames
 
 Options:
   -l, --log LEVEL        Log level: all, debug, info, warning, error,
@@ -117,6 +121,19 @@ proc parseCliArgs*(): Config =
       stderr.writeLine "Invalid --port " & raw & ": outside 1-65535"
       quit(1)
     result.devPort = some(port)
+
+  # Nothing shares the files a dev server writes, while a production build's
+  # may be hardlinked into earlier releases.
+  result.outputMode = if result.action == ActionDev: OutputOverwrite
+                      else: OutputRename
+  if args["--output"]:
+    let raw = $args["--output"]
+    try:
+      result.outputMode = parseEnum[OutputMode](raw)
+    except ValueError:
+      stderr.writeLine "Invalid --output " & raw & ": expected " &
+        OutputMode.toSeq.join(" or ")
+      quit(1)
 
   # Change detection strategy
   result.changeStrategy = if args["--using"]: $args["--using"] else: "full"

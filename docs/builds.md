@@ -112,6 +112,32 @@ its pages:
 [INFO]: Rendering every @mustache page: its step reads the whole context.
 ```
 
+## How output is written
+
+acc writes the files in `destination` in one of two ways, which `--output`
+picks:
+
+| Mode | Does | Default for |
+|---|---|---|
+| `overwrite` | Writes the file in place | `acc dev` |
+| `rename` | Writes a new file beside the old one, then renames it over | `acc build`, `acc run` |
+
+```sh
+acc build --output overwrite
+```
+
+With `rename`, an output file is never half written, and one that is
+read-only or hardlinked elsewhere is replaced instead of written through. A
+deploy can therefore hardlink the output into a release, and later builds
+leave that release as it was. On Windows, replacing a read-only file also
+clears the read-only flag of its other hardlinks.
+
+The new file has the name of the target with `.tmp` added, and is deleted if
+writing fails. Only a build that is killed can leave one behind.
+
+The mode covers what `@copy`, `@liquid` and `@mustache` write. A `command:`
+or `script:` step writes its own files, in its own way.
+
 ## Build cache
 
 Selective builds and `--using=mtime` build on the persisted build context,
@@ -129,6 +155,47 @@ assets. A plain `acc build --no-cache` renders everything. With
 `--using=git` it renders everything only when content changed: a change
 to templates alone renders just their pages, and the rest of the site is
 not written.
+
+### One cache, one output directory
+
+The cache describes what is in `destination`, so a build with the wrong pair
+of directories would skip pages that needed rendering. When a build has
+saved its cache, it writes the same new random id to two files: `build-id` in
+the work directory, and one next to the output directory, named after it.
+For a `destination` of `public` that is `public.build-id`. It sits outside
+the output directory so that it is never deployed.
+
+acc uses the cache only while the two ids agree. If they differ, or one is
+missing, it says why and builds everything, whatever `--using` asks for:
+
+```
+[INFO]: Ignoring the cached context: its build id differs from the output directory's, so it describes another build.
+```
+
+Both files are deleted when a build starts. The next build is therefore a
+full one after a build that failed or was interrupted, after
+`--no-cache`, and after `acc run`. The rebuilds of a running `acc dev`
+continue from memory instead. Like any build without the cache, that full
+build deletes no stale pages or assets.
+
+`--using=git` also builds everything when there is no cache yet. With
+`--no-cache` it does not check, and narrows as described above.
+
+Sites with several output directories, such as one per branch, need a work
+directory for each; set both with `--destination` and `--work`. The ids do
+not depend on paths, so a new pair can start as a copy of another, as long as
+the id file next to the output directory is copied with it under its new name.
+
+Add the id file to `.gitignore`. `--using=git` does not count it as a
+change to the site, but git would still list it:
+
+```
+public/
+public.build-id
+.acc/work/
+```
+
+### Building from nothing
 
 Because the cache carries the previous build's content, a template that only
 works when that content is already present can pass with the cache and fail
@@ -157,7 +224,8 @@ Assets that `@copy` skipped because they had not changed are not listed.
 ## Cleaning up
 
 `acc clean` deletes the `work`, `build` and `destination` directories,
-including the cache. The next build is a full one.
+and the id file next to `destination`. The cache goes with them, so the next
+build is a full one.
 
 ## Inspecting the setup
 

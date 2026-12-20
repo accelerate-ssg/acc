@@ -54,15 +54,17 @@ so name all of them.
 | Key | What it holds |
 |---|---|
 | `src` | Templates, partials and static assets. A template's path here is its page's path, see [routing](routing.md). |
-| `destination` | The built site. `acc dev` serves it and `acc clean` deletes it. |
+| `destination` | The built site. `acc dev` serves it and `acc clean` deletes it. acc keeps a [build id](builds.md#one-cache-one-output-directory) next to it, such as `public.build-id`. |
 | `content` | The content files `@yaml` loads, see [content](content.md). |
 | `config` | acc's own directory, `.acc` by convention. |
-| `work` | The build cache (`context.cache`) and the build manifest (`manifest.json`). `acc clean` deletes it. |
+| `work` | The build cache (`context.cache`), its build id and the build manifest (`manifest.json`). `acc clean` deletes it. |
 | `scripts` | Where a `script:` step's path is resolved. |
 | `build` | Created before every build and deleted by `acc clean`. |
 
 `--src`, `--destination`, `--work` and `--build` override the matching entry
 for one run.
+Use a separate `work` for each `destination`, since the cache describes one
+output directory.
 
 If `destination` or `config` sits inside `src`, it is left out of the source
 tree, so a build never reads its own output.
