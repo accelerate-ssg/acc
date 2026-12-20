@@ -133,12 +133,6 @@ proc start(state: State) =
   state.render_filter_ready = false
   state.release()
 
-proc finish_pages(state: State) =
-  ## The workflows are done, and every page this build rendered that is still
-  ## waiting is in `state.pages` as it is going to be. Work on the finished pages
-  ## as a whole belongs here, before they are written.
-  state.write_pages()
-
 proc write_what_rendered(state: State) =
   ## After a failure: the pages that did render are written all the same.
   try: state.write_pages()
@@ -190,7 +184,7 @@ proc produce(state: State) =
     else:
       warn "No workflows defined in config"
 
-  state.finish_pages()
+  state.write_pages()
   state.finish_lists()
 
   state.context.previous_outputs = state.routed_outputs
@@ -335,7 +329,7 @@ proc run*(state: State, workflow_name: string): BuildResult =
     state.has_previous_build = false
     state.looked_for_previous = true
     runWorkflow(state, workflow)
-    state.finish_pages()
+    state.write_pages()
   except Exception as e:
     result.message = e.msg
     if state.failures.len == 0:
