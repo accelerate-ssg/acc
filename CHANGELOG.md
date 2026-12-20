@@ -43,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A change to a Liquid partial renders the pages that include it instead of
+  the whole site. Pages record every partial they ask for, nested ones, those
+  named by a variable and those that were missing, so a new partial renders
+  the pages that wanted it. Mustache partials still render everything.
+- In a build that continues from the cache, `@copy` copies the assets that
+  changed and looks at no other, instead of comparing every asset with its
+  copy.
 - A selective build loads only the content files that changed, and those that
   share a key with them or that a script changed, instead of all of them. On an
   1,800-page site a change to a stylesheet takes 0.7 seconds. See
@@ -75,6 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Editing or removing a partial outside a declared `partial_directories`
+  folder, such as `src/partials/header.html` included by `{% include %}`,
+  rendered no page again in a build that continues from the cache.
 - A page that shows what a `script:` step wrote is rendered again when that
   changes. A selective build left it as it was.
 - Editing one of two content files that share a key, such as `shop.yaml` and

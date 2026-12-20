@@ -1,4 +1,4 @@
-import std/[os, json, strutils, tables]
+import std/[os, json, strutils, tables, sets]
 import ../portable_path
 
 import ../config
@@ -65,6 +65,8 @@ proc run(step: Step, state: State) =
   var failed: seq[string] = @[]
 
   state.ensure_render_filter(step)
+  # Each partial is compiled once for all the pages of the step.
+  let partial_cache = new_partial_cache()
 
   # Read when the first page needs them.
   var
@@ -100,9 +102,14 @@ proc run(step: Step, state: State) =
           kind: vmString, stringVal: url_path(render_item.output_path))
         overlays["page"] = page
 
+        var used = new HashSet[string]
         state.add_page(render_item.output_path,
           compiled[render_item.source_path].render(
-            state.context.arena, state.context.root, overlays, partials))
+            state.context.arena, state.context.root, overlays, partials,
+            partial_cache, used))
+        var keys: seq[string]
+        for name in used[]: keys.add("@liquid:" & name)
+        state.context.use_partials(keys)
       except CatchableError as e:
         error "Failed rendering ", render_item.source_path, " -> ",
           render_item.output_path, ": ", e.msg

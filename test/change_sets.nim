@@ -135,6 +135,36 @@ suite "Change sets - classifier":
     check not decision.full
     check decision.sources == @["index.mustache", "about.mustache"]
 
+  test "a Mustache partial rebuilds everything, declared or not, a Liquid one does not":
+    var cfg = Config()
+    cfg.directories.root = "/site"
+    cfg.directories.src = "/site/src"
+    cfg.directories.content = "/site/content"
+    cfg.workflows = @[Workflow(name: "build", steps: @[
+      Step(module: "@copy", extraConfig: %*{"glob": "**/*.{css,png}"}),
+      Step(module: "@liquid", extraConfig: %*{"glob": "*.liquid"}),
+      Step(module: "@mustache", extraConfig: %*{"glob": "pages/**/*.mustache"})])]
+    proc decide(changed, removed: seq[string] = @[]): BuildDecision =
+      cfg.classify(ChangeSet(changed: changed, removed: removed))
+    check decide(@["/site/src/head.mustache"]).full
+    check decide(removed = @["/site/src/head.mustache"]).full
+    check "head.mustache" in decide(@["/site/src/head.mustache"]).reason
+    # Pages record which Liquid partials they use.
+    for partial in ["partials/header.html", "partials/nav.liquid"]:
+      checkpoint partial
+      check decide(@["/site/src/" & partial]).sources == @[partial]
+      check decide(removed = @["/site/src/" & partial]).removed_sources == @[partial]
+    check cfg.partial_keys("partials/header.html") == @["@liquid:partials/header.html"]
+    check cfg.partial_keys("style.css").len == 0
+    # Pages, assets and content are as before.
+    for path in ["/site/src/index.liquid", "/site/src/pages/a.mustache",
+                 "/site/src/style.css", "/site/content/a.yaml"]:
+      checkpoint path
+      check not decide(@[path]).full
+    # Without a step that loads them, these are no partials.
+    cfg.workflows[0].steps.setLen(1)
+    check not decide(@["/site/src/head.mustache"]).full
+
   test "a partial change rebuilds everything":
     let decision = classify(cfg, ChangeSet(changed: @[
       root / "src" / "partials" / "head.mustache",

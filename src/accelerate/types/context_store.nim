@@ -56,6 +56,11 @@ type
     ## never see it; a page that reads an entry records the read like any
     ## other, which is what lets a changed file invalidate the page.
     files*: NodeId
+    ## The partials pages asked for, keyed by engine and name, as
+    ## `@liquid:partials/head.html`. Detached like `files`. A page reads the
+    ## entry of each partial it asks for, found or not, and a change to a
+    ## file that can go by that name writes it, which invalidates the page.
+    partials*: NodeId
     git*: GitLookup
     ## The top-level keys that the `script:` steps of the last build wrote.
     script_keys*: seq[string]
@@ -74,6 +79,7 @@ proc newContextStore*(): ContextStore =
   result.arena = initArena()
   result.root = result.arena.newObj()
   result.files = result.arena.newObj()
+  result.partials = result.arena.newObj()
   result.consumer_names = @[]
   result.consumer_ids = initTable[string, uint32]()
 
@@ -143,6 +149,40 @@ proc parse_script_label*(label: string): tuple[script, output: string] =
 
 proc untrack*(ctx: ContextStore) =
   ctx.arena.popConsumer()
+
+proc partial_label*(key: string): string = "@partial " & key
+
+proc use_partials*(ctx: ContextStore, keys: openArray[string]) =
+  ## Record that the active consumer, a page, used these partials. An entry
+  ## a partial does not have yet is made by its own consumer, which is the
+  ## one that writes it when the partial changes.
+  for key in keys:
+    var node = InvalidNodeId
+    ctx.untracked:
+      node = ctx.arena.objGet(ctx.partials, key)
+    if node == InvalidNodeId:
+      discard ctx.track(partial_label(key))
+      try: ctx.arena.objSet(ctx.partials, key, ctx.arena.newStr("0"))
+      finally: ctx.untrack()
+    discard ctx.arena.getStr(ctx.arena.objGet(ctx.partials, key))
+
+proc change_partials*(ctx: ContextStore, keys: openArray[string]): HashSet[uint32] =
+  ## Write the entries of partials that changed, appeared or went, and give
+  ## the consumers that read them. A partial no page asked for has no entry
+  ## and costs nothing.
+  for key in keys:
+    let label = partial_label(key)
+    if not ctx.known_consumer(label): continue
+    var node = InvalidNodeId
+    var count = "0"
+    ctx.untracked:
+      node = ctx.arena.objGet(ctx.partials, key)
+      if node != InvalidNodeId: count = ctx.arena.getStr(node)
+    if node == InvalidNodeId: continue
+    discard ctx.track(label)
+    try: ctx.arena.setStr(node, $(parseInt(count) + 1))
+    finally: ctx.untrack()
+    result.incl(ctx.arena.invalidatedBy(ctx.consumer(label)))
 
 proc lenLike(ctx: ContextStore, id: NodeId): int =
   ## JsonNode.len semantics: objects and arrays are counted, scalars are 0.
@@ -411,7 +451,7 @@ proc `$`*(ctx: ContextStore): string =
 # ─── Cache ───────────────────────────────────────────────────────────
 
 const ContextCacheMagic = 0x41434343'u32  # "ACCC"
-const ContextCacheVersion = 4'u32
+const ContextCacheVersion = 5'u32
 
 proc writeStr(s: Stream, v: string) =
   s.write(uint32(v.len))
@@ -445,6 +485,7 @@ proc saveCache*(ctx: ContextStore, path: string, stamp: Time) =
     s.writeStr(source)
     s.writeStr(output)
   s.write(uint32(ctx.files))
+  s.write(uint32(ctx.partials))
   s.write(uint32(ctx.script_keys.len))
   for key in ctx.script_keys:
     s.writeStr(key)
@@ -476,12 +517,14 @@ proc loadCache*(path: string): Option[tuple[store: ContextStore, stamp: Time]] =
       let output = s.readStr()
       outputs.add((source, output))
     let files = NodeId(s.readUint32())
+    let partials = NodeId(s.readUint32())
     var script_keys: seq[string] = @[]
     for i in 0 ..< int(s.readUint32()):
       script_keys.add(s.readStr())
     let store = ContextStore(arena: loadArena(s), root: root,
                              previous_outputs: outputs,
                              files: files,
+                             partials: partials,
                              script_keys: script_keys)
     for name in names:
       discard store.consumer(name)
