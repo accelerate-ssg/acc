@@ -26,6 +26,18 @@ import logger
 import arena_context_store
 
 type
+  GitLookup* = object
+    ## What this build has asked git, see git_filter.nim.
+    root*: string
+      ## The site's directory; git runs here. Empty until a build starts.
+    ready*: bool
+    prefix*: string
+      ## The root's own path inside the repository ("" when it is the
+      ## repository root, "site/" when the site is a subdirectory), from
+      ## `git rev-parse --show-prefix`.
+    shas*: Table[string, string]
+      ## Absolute path -> short sha, resolved once per build.
+
   ContextStore* = ref object
     arena*: Arena
     root*: NodeId
@@ -44,6 +56,7 @@ type
     ## never see it; a page that reads an entry records the read like any
     ## other, which is what lets a changed file invalidate the page.
     files*: NodeId
+    git*: GitLookup
 
 let path_regex = re2"^(.+)\[(\d*)\]$"
 

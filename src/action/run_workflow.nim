@@ -1,13 +1,15 @@
-import os, osproc, json, strutils, times, options
+import os, json, strtabs, strutils, times, options
 import portable_path
 
 import logger
-import global_state
+import state as state_module
 import config
+import run_command
 import script/[engine, state_host]
 import action/internal_functions/[copy, yaml_loader, markdown_renderer, postprocess]
 import action/internal_functions/step_helpers as sh
 import plugins/registry
+import plugins/git_filter
 import workflow_condition
 import types/render_state/calculate
 
@@ -17,11 +19,16 @@ proc findWorkflow*(config: Config, name: string): Workflow =
       return wf
   raise newException(KeyError, "Workflow not found: " & name)
 
-proc setWorkflowEnv(workflow: Workflow) =
+proc setWorkflowEnv(state: State, workflow: Workflow) =
   for envEntry in workflow.env:
     let parts = envEntry.split('=', 1)
     if parts.len == 2:
-      putEnv(parts[0].strip, parts[1].strip)
+      if state.env == nil:
+        state.env = newStringTable(when defined(windows): modeCaseInsensitive
+                                   else: modeCaseSensitive)
+      state.env[parts[0].strip] = parts[1].strip
+      if state.exports_env:
+        putEnv(parts[0].strip, parts[1].strip)
 
 proc runModuleStep(step: Step, state: State) =
   let moduleName = step.module.strip
@@ -31,7 +38,8 @@ proc runModuleStep(step: Step, state: State) =
   # Check plugin registry first (template engines)
   if hasEngine(name):
     let engine = getEngine(name)
-    engine.run(step, state)
+    with_git_files(state.context):
+      engine.run(step, state)
     return
 
   # Built-in modules
@@ -39,9 +47,9 @@ proc runModuleStep(step: Step, state: State) =
   of "copy":
     copy.run(step)
   of "yaml":
-    yaml_loader.run(step)
+    yaml_loader.run(step, state)
   of "markdown":
-    markdown_renderer.run(step)
+    markdown_renderer.run(step, state)
   of "postprocess":
     postprocess.run(step, state)
   else:
@@ -51,7 +59,7 @@ proc runCommandStep(step: Step, state: State) =
   let command = step.command
   notice "Running command: ", command
 
-  let exitCode = execCmd(command)
+  let exitCode = run_command(command, state.command_env)
   if exitCode != 0:
     let msg = "Command failed with exit code " & $exitCode & ": " & command
     if step.onFailure.isSome and step.onFailure.get == "continue":
@@ -76,7 +84,8 @@ proc runScriptStep(step: Step, state: State) =
     defer: engine.close()
     try:
       let value = engine.run_script(resolvedPath, readFile(resolvedPath),
-                                    new_state_host(state.context, writable = true))
+                                    new_state_host(state.context, writable = true),
+                                    state.command_env)
       debug "Script result: ", $value
     except ScriptError as e:
       error e.stacktrace
@@ -133,12 +142,12 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
   notice indent, "Workflow: ", workflow.name
 
   # Evaluate condition
-  if not evaluateCondition(workflow.`if`):
+  if not evaluateCondition(workflow.`if`, state.env):
     info indent, "Condition not met, skipping: ", workflow.`if`
     return
 
   # Set environment variables
-  setWorkflowEnv(workflow)
+  state.setWorkflowEnv(workflow)
 
   state.current_workflow = workflow
 

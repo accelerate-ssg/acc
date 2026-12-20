@@ -64,7 +64,7 @@ proc main() =
   applyEngineGlobs(state.config)
 
   # Register content loaders on the context's arena
-  registerContentLoaders()
+  registerContentLoaders(state)
 
   if state.config.showMe != "":
     showMe(state.config.showMe)
@@ -88,7 +88,7 @@ proc main() =
       if cached_stamp.isNone:
         error "--using=mtime compares against a cached previous build, and there is none yet."
         quit(1)
-      state.build(mtimeChangeSet(state.config, cached_stamp.get, loaded_content()))
+      state.build(mtimeChangeSet(state.config, cached_stamp.get, loaded_content(state)))
     else:
       error "Unknown change strategy: ", state.config.changeStrategy,
         " (expected full, git or mtime)"

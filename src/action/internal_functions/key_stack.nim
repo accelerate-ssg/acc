@@ -1,7 +1,5 @@
 import std/[os, strutils]
 
-import global_state
-
 type
   KeyStack* = object
     atoms*: seq[string]
@@ -25,13 +23,11 @@ proc add_path*( key_stack:var KeyStack, path:string, separator:string = "/" ) =
   for path_atom in path.split(separator):
     key_stack.atoms.add( path_atom )
 
-proc add_file_path*( key_stack:var KeyStack, original_path:string ) =
-  let content_root = state.config.directories.content
-  var path = original_path
-  let (_, _, extension) = splitFile(path)
-  
-  path.remove_prefix( content_root & "/" )
-  path.remove_suffix( extension )
+proc add_file_path*( key_stack:var KeyStack, relative_path:string ) =
+  ## The key of a content file: its path in the content directory, less the
+  ## extension.
+  var path = relative_path
+  path.remove_suffix( path.splitFile.ext )
 
   key_stack.add_path( path )
 

@@ -1,5 +1,6 @@
-import json
-import strutils
+## The one site the `acc` command works on. Nothing a build runs may use it:
+## everything takes the state it works on as an argument, so that a program
+## can have several sites open.
 
 import state as state_module
 import config
@@ -12,17 +13,6 @@ var state* = State(
   render_state: @[],
   source_files: @[],
   current_step: Step(),
-  current_workflow: Workflow()
+  current_workflow: Workflow(),
+  exports_env: true
 )
-
-proc `{}=`*(state: State, keys: varargs[string], value: JsonNode) =
-  state.context.setAccPath(keys, value)
-
-proc `{}=`*(state: State, path: string, value: JsonNode) =
-  state{ path.split('.') } = value
-
-proc `{}`*(state: State, keys: varargs[string] ): JsonNode =
-  state.context.getPath(keys)
-
-proc `{}`*(state: State, path: string ): JsonNode =
-  state{ path.split('.') }

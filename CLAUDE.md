@@ -36,6 +36,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/script_state.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/log_entries.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/two_sites.nim
 
 # Run template engine tests (from the pitchfork/ directory)
 nim c -r -p:src src/liquid_lib.nim
@@ -56,6 +57,7 @@ same commit:
 | `docs/routing.md` | `src/types/render_state/`, `test/path_router_spec.nim` |
 | `docs/templates.md` | `src/plugins/`, `src/page_context.nim` |
 | `docs/builds.md` | `src/action/build.nim`, `src/action/dev_server.nim`, `src/change_set.nim`, `src/render_filter.nim` |
+| `docs/library.md` | `src/state.nim`, `src/logger.nim`, `src/global_state.nim`, `src/run_command.nim` |
 
 Examples in the docs use generic data (`posts`, `products`, `brands`), never
 a real site.
@@ -76,6 +78,13 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 - `run_workflow.nim` - Executes workflow pipelines with step orchestration
 
 **Global State** (`src/global_state.nim`, `src/state.nim`):
+- A build takes the `State` it works on as an argument, all the way down, so
+  one process can have several sites open (`test/two_sites.nim`,
+  `docs/library.md`). `global_state.nim` only holds the one site of the `acc`
+  command, and nothing a build runs may use it. `copy.nim` still does
+- A workflow's `env:` goes into `State.env`, which conditions and commands
+  read. Only with `exports_env`, as the command has it, is it set in the
+  process as well
 - `State` ref object holds: `context` (JsonNode), `config`, `render_state`, `current_step`, `current_workflow`
 - Context is a JSON tree accessed via dot-notation paths (e.g., `state{"site.name"}`)
 - Custom `{}=` and `{}` operators handle nested path traversal with array index support
@@ -197,6 +206,10 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   consumer and read under the rendering page's consumer. `compute_stale` in
   `render_filter.nim` refreshes the shas of changed files and queries those
   writers with `invalidatedBy`, as it does `@load` writers for content
+- A Liquid filter is given no state. `git_object_id` finds its site through a
+  thread-local store that `with_git_files` sets while `run_workflow.nim` runs
+  an engine, and puts back after it. What git answered is kept for one build,
+  in `ContextStore.git`
 
 **Template Engine** (`../pitchfork/`):
 - One bytecode VM with per-language frontends ("tines") under `pitchfork/tines/`

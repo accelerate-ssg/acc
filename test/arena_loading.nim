@@ -4,7 +4,7 @@
 
 import std/[unittest, json, os, sets]
 
-import global_state
+import state as state_module
 import config
 import types/context_store
 import action/internal_functions/yaml_loader
@@ -106,8 +106,10 @@ suite "Arena loading - origin chaining":
     check ctx.arena.getOrigin(ctx.arena.getNodeOrigin(leaf)).format == sfComputed
 
 suite "Arena loading - yaml_loader run":
-  # run() operates on the global state: point it at a temp content dir.
-  proc setupSite(): Step =
+  setup:
+    let state = State(config: Config(), context: newContextStore())
+
+  proc setupSite(state: State): Step =
     let content_dir = getTempDir() / "acc_yaml_loader_regression" / "content"
     removeDir(content_dir.parentDir)
     createDir(content_dir)
@@ -121,40 +123,40 @@ suite "Arena loading - yaml_loader run":
     })
 
   test "content loads under the configured prefix":
-    let step = setupSite()
-    yaml_loader.run(step)
+    let step = state.setupSite()
+    yaml_loader.run(step, state)
     check state.context.getPath(["pages", "index", "title"]) == %"Home"
     check state.context.getPath(["pages", "about", "title"]) == %"About"
 
   test "a second run does not stack the prefix":
-    let step = setupSite()
-    yaml_loader.run(step)
-    yaml_loader.run(step)
+    let step = state.setupSite()
+    yaml_loader.run(step, state)
+    yaml_loader.run(step, state)
     # The regression doubled the prefix: pages.pages.index. A rerun must
     # land in the same place as the first.
     check state.context.getPath(["pages", "index", "title"]) == %"Home"
     check state.context.getPath(["pages", "pages"]) == newJNull()
 
   test "runs without a prefix stay at the top level":
-    let step = setupSite()
+    let step = state.setupSite()
     step.extraConfig.delete("context_path_prefix")
-    yaml_loader.run(step)
-    yaml_loader.run(step)
+    yaml_loader.run(step, state)
+    yaml_loader.run(step, state)
     check state.context.getPath(["index", "title"]) == %"Home"
 
 suite "Arena loading - reload precision":
   test "editing one value in a file invalidates only its readers":
     # A content dir with one multi-post file, loaded through run().
+    let state = State(config: Config(), context: newContextStore())
     let content_dir = getTempDir() / "acc_reload_precision" / "content"
     removeDir(content_dir.parentDir)
     createDir(content_dir)
     writeFile(content_dir / "posts.yaml",
       "- slug: first\n  title: One\n- slug: second\n  title: Two\n")
     state.config.directories.content = content_dir
-    state.context = newContextStore()
     let step = Step(extraConfig: %*{"glob": "**/*.{yml,yaml}"})
 
-    yaml_loader.run(step)
+    yaml_loader.run(step, state)
 
     # Two page-like consumers, each reading its own post's title.
     let posts = state.context.lookupPath(["posts"])
@@ -176,7 +178,7 @@ suite "Arena loading - reload precision":
     # The file changes: only the first post's title.
     writeFile(content_dir / "posts.yaml",
       "- slug: first\n  title: Renamed\n- slug: second\n  title: Two\n")
-    yaml_loader.run(step)
+    yaml_loader.run(step, state)
 
     let loader = state.context.consumer("@load " & content_dir / "posts.yaml")
     let stale = state.context.arena.invalidatedBy(loader)
@@ -189,14 +191,15 @@ suite "Arena loading - reload precision":
     ]
 
   test "adding a post invalidates iterators but not sibling readers":
+    let state = State(config: Config(), context: newContextStore())
     let content_dir = getTempDir() / "acc_reload_precision" / "content"
-    # Continues from the previous test's state: append a third post.
+    # Continues from the previous test's files: append a third post.
+    state.config.directories.content = content_dir
     writeFile(content_dir / "posts.yaml",
       "- slug: first\n  title: Renamed\n- slug: second\n  title: Two\n" &
       "- slug: third\n  title: Three\n")
-    state.context = newContextStore()
     let step = Step(extraConfig: %*{"glob": "**/*.{yml,yaml}"})
-    yaml_loader.run(step)
+    yaml_loader.run(step, state)
 
     let posts = state.context.lookupPath(["posts"])
     let pageFirst = state.context.track("@page first.html")
@@ -211,7 +214,7 @@ suite "Arena loading - reload precision":
     writeFile(content_dir / "posts.yaml",
       "- slug: first\n  title: Renamed\n- slug: second\n  title: Two\n" &
       "- slug: third\n  title: Three\n- slug: fourth\n  title: Four\n")
-    yaml_loader.run(step)
+    yaml_loader.run(step, state)
 
     let loader = state.context.consumer("@load " & content_dir / "posts.yaml")
     let stale = state.context.arena.invalidatedBy(loader)

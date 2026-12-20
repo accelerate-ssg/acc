@@ -1,4 +1,4 @@
-import std/sets
+import std/[envvars, json, sets, strtabs, strutils]
 
 import config
 import types/render_state
@@ -63,8 +63,40 @@ type
     ## step using the same script on the same page adds to.
     tracked_scripts*: HashSet[string]
 
+    # ── Environment ──
+    ## What the workflows' `env:` entries have set, on top of the process's
+    ## own environment. Nil until the first one. Conditions read it and
+    ## commands are started with it.
+    env*: StringTableRef
+    ## Also set them in the process itself, where everything in it and every
+    ## other site sees them. Right for the command line, where the site is
+    ## all the process does.
+    exports_env*: bool
+
 proc should_render*(state: State, item: RenderStateItem, module: string): bool =
   ## Whether an engine should render this page under the current filter.
   state.render_filter.all or
     module in state.render_filter.modules_all or
     item.output_path in state.render_filter.pages
+
+proc command_env*(state: State): StringTableRef =
+  ## The environment to start a command with, or nil when it is the
+  ## process's own.
+  if state.env == nil or state.exports_env:
+    return nil
+  result = newStringTable(when defined(windows): modeCaseInsensitive
+                          else: modeCaseSensitive)
+  for key, value in envPairs(): result[key] = value
+  for key, value in state.env: result[key] = value
+
+proc `{}=`*(state: State, keys: varargs[string], value: JsonNode) =
+  state.context.setAccPath(keys, value)
+
+proc `{}=`*(state: State, path: string, value: JsonNode) =
+  state{ path.split('.') } = value
+
+proc `{}`*(state: State, keys: varargs[string] ): JsonNode =
+  state.context.getPath(keys)
+
+proc `{}`*(state: State, path: string ): JsonNode =
+  state{ path.split('.') }

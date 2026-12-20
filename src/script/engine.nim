@@ -19,10 +19,11 @@
 ## gets a global scope of its own, and the functions that reach the file
 ## system and the shell exist only there.
 
-import std/[json, math, os, osproc, sets, strutils, tables]
+import std/[json, math, os, osproc, sets, strtabs, strutils, tables]
 
 import quickjs
 import logger
+import run_command
 import script/types
 export types
 
@@ -66,6 +67,7 @@ type
     state_root: JSValue  ## undefined until `context` is used
     replacement: JSValue ## what a script assigned to `context` itself
     changed_keys: HashSet[string] ## of the root
+    command_env: StringTableRef ## for the commands a script runs
     exact: Table[(StateNode, string), JsonNode]
       ## Numbers JavaScript cannot tell from others, to be written unchanged.
 
@@ -1094,7 +1096,8 @@ proc exec(ctx: ptr JSContext, this: JSValue, argc: cint,
   var command: string
   if not ctx.string_argument(argv[0], "the command", command):
     return JS_EXCEPTION
-  guarded(ctx): JS_NewInt32(ctx, execCmd(command).int32)
+  guarded(ctx): JS_NewInt32(ctx,
+    run_command(command, ctx.engine_of.command_env).int32)
 
 proc exec_output(ctx: ptr JSContext, this: JSValue, argc: cint,
                  argv: JSArguments): JSValue {.cdecl, raises: [].} =
@@ -1102,7 +1105,7 @@ proc exec_output(ctx: ptr JSContext, this: JSValue, argc: cint,
   if not ctx.string_argument(argv[0], "the command", command):
     return JS_EXCEPTION
   guarded(ctx):
-    let (output, exit_code) = execCmdEx(command)
+    let (output, exit_code) = execCmdEx(command, env = ctx.engine_of.command_env)
     let answer = JS_NewObject(ctx)
     discard JS_SetPropertyStr(ctx, answer, "output", ctx.new_string(output))
     discard JS_SetPropertyStr(ctx, answer, "exitCode",
@@ -1355,15 +1358,17 @@ proc run*(pass: Pass, host: PageHost, info: PageInfo) =
   JS_FreeValue(ctx, engine.settle(ctx, pass.state.path, returned))
 
 proc run_script*(engine: ScriptEngine, path, source: string,
-                 state: StateHost): JsonNode {.discardable.} =
+                 state: StateHost, env: StringTableRef = nil): JsonNode {.discardable.} =
   ## A `script:` step: runs once, with `state` as the global `context`. When
   ## it has ended without an error, `state.write` is called once with the
   ## top-level keys it changed, if there are any.
   ##
   ## Answers the value of the script's last statement, for the log, or null
   ## when that is an object. `.mjs` is run as a module, and anything else as
-  ## a plain script.
+  ## a plain script. `env` is the environment its commands are started with,
+  ## in place of the process's.
   engine.enter()
+  engine.command_env = env
   let ctx = engine.new_context()
   defer: JS_FreeContext(ctx)
   let global = JS_GetGlobalObject(ctx)

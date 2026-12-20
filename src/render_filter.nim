@@ -57,7 +57,7 @@ proc compute_stale(state: State) =
     files.add(normalizedPath(state.config.directories.src / path))
   for path in state.changed_content:
     files.add(normalizedPath(path))
-  refresh_git_files(files)
+  state.context.refresh_git_files(files)
   for path in files:
     let label = file_label(path)
     if state.context.known_consumer(label):

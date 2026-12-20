@@ -21,7 +21,7 @@ proc load_context_cache*(state: State): Option[Time] =
   if loaded.isSome:
     state.context = loaded.get.store
     state.has_previous_build = true
-    registerContentLoaders()
+    registerContentLoaders(state)
     notice "Continuing from the cached context of the previous build."
     result = some(loaded.get.stamp)
 
@@ -129,7 +129,7 @@ proc build*( state: State, changes: ChangeSet ) =
     return
 
   for path in decision.removed_content:
-    unload( path )
+    state.unload( path )
 
   state.changed_sources = decision.sources
   state.removed_sources = decision.removed_sources

@@ -169,6 +169,7 @@ src/assets/site.css           ->  public/assets/site.css, copied as is
   Mustache details that matter
 - [Builds](docs/builds.md): the dev server, selective builds, the cache and
   the build manifest
+- [Library](docs/library.md): the design for using acc inside another program
 
 ## Development
 

@@ -1,12 +1,16 @@
 ## A workflow's `if:` is evaluated here rather than by the shell, so it
 ## means the same on Windows, where there is no `test`. The syntax is the
 ## part of `test` a condition needs: `$VAR` and `${VAR}` expand from the
-## environment, except inside single quotes. Any other expansion is refused,
+## environment, except inside single quotes, with what the site's workflows
+## have set in front of what the process has. Any other expansion is refused,
 ## since taken literally it would quietly change what the condition means.
 
-import std/[os, strutils]
+import std/[os, strtabs, strutils]
 
-proc condition_tokens(condition: string): seq[string] =
+proc variable(env: StringTableRef, name: string): string =
+  if env != nil and name in env: env[name] else: getEnv(name)
+
+proc condition_tokens(condition: string, env: StringTableRef): seq[string] =
   var
     token = ""
     in_token = false
@@ -52,7 +56,7 @@ proc condition_tokens(condition: string): seq[string] =
         while i + 1 < condition.len and condition[i + 1] in IdentChars:
           name.add(condition[i + 1])
           inc i
-      if name.len == 0: token.add('$') else: token.add(getEnv(name))
+      if name.len == 0: token.add('$') else: token.add(env.variable(name))
       in_token = true
     else:
       token.add(c)
@@ -64,11 +68,11 @@ proc condition_tokens(condition: string): seq[string] =
   if in_token:
     result.add(token)
 
-proc evaluateCondition*(condition: string): bool =
+proc evaluateCondition*(condition: string, env: StringTableRef = nil): bool =
   if condition.strip == "":
     return true
 
-  let tokens = condition_tokens(condition)
+  let tokens = condition_tokens(condition, env)
   template unsupported() =
     raise newException(ValueError, "Unsupported condition: " & condition)
 
@@ -125,6 +129,13 @@ when isMainModule:
     test "a bare value holds when it is not empty":
       check evaluateCondition("$ACC_CONDITION_TEST")
       check not evaluateCondition("$ACC_CONDITION_UNSET")
+
+    test "what the site has set comes before the environment":
+      let env = {"ACC_CONDITION_TEST": "staging", "ACC_CONDITION_SITE": "x"}.newStringTable
+      check evaluateCondition("$ACC_CONDITION_TEST == staging", env)
+      check evaluateCondition("$ACC_CONDITION_SITE", env)
+      check evaluateCondition("-z $ACC_CONDITION_UNSET", env)
+      check evaluateCondition("$ACC_CONDITION_TEST == production")
 
     test "file tests":
       check evaluateCondition("-d " & get_temp_dir())

@@ -3,7 +3,7 @@ import yaml/[tojson, native, parser]
 import logger
 import portable_path
 
-import global_state
+import state as state_module
 import config
 import arena_context_store
 import action/internal_functions/[step_helpers, key_stack]
@@ -54,14 +54,14 @@ proc yamlLoad*(arena: var Arena, data: string, path: string): NodeId =
   finally:
     arena.popOrigin()
 
-proc registerContentLoaders*() =
+proc registerContentLoaders*(state: State) =
   ## Register the content loaders on the context's arena, so changed
   ## files can later be reloaded by extension without going through a
   ## step. One registration covers all three extensions; yamlLoad routes
   ## .json to std/json internally via contentToJson.
   state.context.arena.registerLoader("yaml", @[".yml", ".yaml", ".json"], yamlLoad)
 
-proc parse(stack: var KeyStack, absolute_path: string, relative_path: string) =
+proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: string) =
   stack.mark()
   stack.add_file_path(relative_path)
   # The render pass binds these keys per page, so a file loaded at one of
@@ -103,7 +103,7 @@ proc parse(stack: var KeyStack, absolute_path: string, relative_path: string) =
     state.context.untrack()
     stack.clear()
 
-proc run*(step: Step) =
+proc run*(step: Step, state: State) =
   let
     content_dir = state.config.directories.content
     glob = step.glob(content_dir / "**/*.{yml,yaml}")
@@ -120,9 +120,9 @@ proc run*(step: Step) =
     let file = native.portable
     if file.matches(glob):
       notice "Parsing: ", file
-      stack.parse(content_dir / file, file)
+      state.parse(stack, content_dir / file, file)
 
-proc loaded_key(absolute_path: string): seq[string] =
+proc loaded_key(state: State, absolute_path: string): seq[string] =
   ## The key a content file is loaded at, resolved the way run() loads it,
   ## including any configured context_path_prefix. Empty for a path outside
   ## the content directory.
@@ -141,21 +141,21 @@ proc loaded_key(absolute_path: string): seq[string] =
   stack.add_file_path(absolute_path.relative_to(content_dir))
   stack.atoms
 
-proc loaded_content*(): seq[string] =
+proc loaded_content*(state: State): seq[string] =
   ## The content files bound in the context, as absolute paths: every file
   ## a build loaded that has not been unloaded since.
   for label in state.context.consumer_names:
     if label.startsWith("@load "):
-      let key = loaded_key(label[6 .. ^1])
+      let key = state.loaded_key(label[6 .. ^1])
       if key.len > 0 and state.context.lookupPath(key) != InvalidNodeId:
         result.add(label[6 .. ^1])
 
-proc unload*(absolute_path: string) =
+proc unload*(state: State, absolute_path: string) =
   ## A content file was removed: remove its key, under its own loader
   ## consumer, so everything that read it or listed its siblings
   ## invalidates exactly like a change would, and a collection paged over
   ## no longer has an entry for it.
-  let key = loaded_key(absolute_path)
+  let key = state.loaded_key(absolute_path)
   if key.len == 0 or state.context.lookupPath(key) == InvalidNodeId:
     return
 
