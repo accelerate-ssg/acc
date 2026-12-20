@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be written fails the build, also when its template step has
   `on_failure: continue`. See
   [When pages are written](docs/builds.md#when-pages-are-written).
+- Templates, partials, content files and scripts are read once per build, not
+  once per step, and again after a `command:` or `script:` step.
 - A build that fails ends with one line that says why, also with
   `--log silent`, where it used to end with Nim's stack trace. The exit code is
   1, as before.

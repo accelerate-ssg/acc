@@ -2,6 +2,7 @@
 ## LoadProc, origin tagging, NodeId binding, and origin chaining when
 ## the markdown step rewrites loaded leaves.
 
+import std/tables
 import std/[unittest, json, os, sets]
 
 import accelerate/state as state_module
@@ -178,6 +179,7 @@ suite "Arena loading - reload precision":
     # The file changes: only the first post's title.
     writeFile(content_dir / "posts.yaml",
       "- slug: first\n  title: Renamed\n- slug: second\n  title: Two\n")
+    tables.clear(state.source_texts)  # as at the end of a build
     yaml_loader.run(step, state)
 
     let loader = state.context.consumer("@load " & content_dir / "posts.yaml")
@@ -214,6 +216,7 @@ suite "Arena loading - reload precision":
     writeFile(content_dir / "posts.yaml",
       "- slug: first\n  title: Renamed\n- slug: second\n  title: Two\n" &
       "- slug: third\n  title: Three\n- slug: fourth\n  title: Four\n")
+    tables.clear(state.source_texts)  # as at the end of a build
     yaml_loader.run(step, state)
 
     let loader = state.context.consumer("@load " & content_dir / "posts.yaml")

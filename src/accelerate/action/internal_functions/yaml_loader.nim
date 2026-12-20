@@ -81,7 +81,7 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
   let origin = state.context.arena.registerOrigin(sfYaml, absolute_path)
   state.context.arena.pushOrigin(origin)
   try:
-    let content = readFile(absolute_path)
+    let content = state.read_source(absolute_path)
     state.context.mergePath(stack.atoms, contentToJson(absolute_path, content))
   except IOError:
     fatal "Error reading file ", absolute_path

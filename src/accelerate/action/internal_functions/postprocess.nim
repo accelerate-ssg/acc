@@ -58,7 +58,7 @@ proc run*(step: Step, state: State) =
   let engine = new_engine()
   defer: engine.close()
   var passes: seq[Pass]
-  for path in paths: passes.add engine.load_pass(path, readFile(path))
+  for path in paths: passes.add engine.load_pass(path, state.read_source(path))
 
   let
     doc = new Document

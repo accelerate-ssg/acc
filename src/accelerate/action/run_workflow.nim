@@ -79,7 +79,7 @@ proc runScriptStep(step: Step, state: State) =
     let engine = new_engine()
     defer: engine.close()
     try:
-      let value = engine.run_script(resolvedPath, readFile(resolvedPath),
+      let value = engine.run_script(resolvedPath, state.read_source(resolvedPath),
                                     new_state_host(state.context, writable = true),
                                     state.commands)
       debug "Script result: ", $value
@@ -163,6 +163,9 @@ proc runStep*(step: Step, state: State) =
       raise
   finally:
     state.context.untrack()
+    # It may have written templates, content or scripts, whether or not it
+    # succeeded.
+    if step.stepKind in ["command", "script"]: state.source_texts.clear()
 
   let elapsed = cpuTime() - startTime
   debug "Step completed in ", $(elapsed * 1000).int, "ms"

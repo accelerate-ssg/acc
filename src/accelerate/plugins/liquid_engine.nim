@@ -14,9 +14,10 @@ import ../page_context
 # Registers git_object_id, whose reads land in the page consumer tracked below.
 import ./git_filter
 
-proc load_partials(step: Step, config: Config): Table[string, string] =
+proc load_partials(step: Step, state: State): Table[string, string] =
   ## Load partial template files from the source directory and any
   ## additional configured partial_directories.
+  let config = state.config
   result = initTable[string, string]()
 
   var dirs: seq[string] = @[]
@@ -34,7 +35,7 @@ proc load_partials(step: Step, config: Config): Table[string, string] =
       for path in walkDirRec(dir):
         if path.endsWith(".html") or path.endsWith(".liquid"):
           let name = path.relative_to(dir)
-          result[name] = readFile(path)
+          result[name] = state.read_source(path)
 
 proc overlay_for(arena: Arena, nodes: seq[NodeId]): VMValue =
   ## The routing convention: no nodes renders as null, one node is the
@@ -54,7 +55,7 @@ proc run(step: Step, state: State) =
   let
     stepGlob = step.glob()
     src_dir = state.config.directories.src
-    partials = load_partials(step, state.config)
+    partials = load_partials(step, state)
 
   # Compile each template once, however many pages it expands to.
   var compiled = initTable[string, CompiledTemplate]()
@@ -76,7 +77,7 @@ proc run(step: Step, state: State) =
       try:
         if render_item.source_path notin compiled:
           let absolute_path = src_dir / render_item.source_path
-          compiled[render_item.source_path] = compile_template(readFile(absolute_path))
+          compiled[render_item.source_path] = compile_template(state.read_source(absolute_path))
 
         var overlays = initTable[string, VMValue]()
         overlays["item"] = overlay_for(state.context.arena, render_item.item_nodes)

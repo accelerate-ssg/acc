@@ -157,6 +157,10 @@ They are written earlier when something may look for them in `destination`:
 
 So put commands that do not need the pages before the steps that render them.
 
+Templates, partials, content files and scripts are read once per build, however
+many steps use them. After a `command:` or `script:` step they are read again,
+since it may have changed them.
+
 When two steps produce the same path, the last one wins. A build that fails
 still writes the pages that did render. A page that cannot be written fails the
 build, also when the step after it has `on_failure: continue`, and the next

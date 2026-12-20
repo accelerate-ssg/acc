@@ -11,7 +11,7 @@ import ../action/internal_functions/step_helpers
 import ../render_filter
 import ../page_context
 
-proc load_partials(step: Step, config: Config): Table[string, string] =
+proc load_partials(step: Step, state: State): Table[string, string] =
   ## Load the partials a template can reference, keyed the way it
   ## references them. Templates name partials relative to a search
   ## directory and without the extension — `{{> partials/head}}` from
@@ -19,6 +19,7 @@ proc load_partials(step: Step, config: Config): Table[string, string] =
   ## itself — so every search directory contributes its own key for the
   ## same file. The first directory listed wins a collision, matching
   ## the search order it describes.
+  let config = state.config
   result = initTable[string, string]()
 
   var dirs = @[config.directories.src]
@@ -34,13 +35,13 @@ proc load_partials(step: Step, config: Config): Table[string, string] =
         if path.endsWith(".mustache"):
           let name = path.relative_to(dir).changeFileExt("")
           if name notin result:
-            result[name] = readFile(path)
+            result[name] = state.read_source(path)
 
 proc run(step: Step, state: State) =
   let
     stepGlob = step.glob()
     src_dir = state.config.directories.src
-    partials = load_partials(step, state.config)
+    partials = load_partials(step, state)
 
   # Materialize the context once for the whole step; item, items and page
   # are the only per-page keys, and rebinding them on the same tree is
@@ -68,7 +69,7 @@ proc run(step: Step, state: State) =
       # end of the step, so a build still fails overall.
       try:
         if render_item.source_path notin compiled:
-          compiled[render_item.source_path] = compile_template(readFile(absolute_path))
+          compiled[render_item.source_path] = compile_template(state.read_source(absolute_path))
         state.add_page(render_item.output_path,
           compiled[render_item.source_path].render(context, partials))
       except CatchableError as e:

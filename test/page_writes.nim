@@ -1,10 +1,12 @@
 ## Pages are held as strings while a build runs and written in one go when it is
-## done. These are the cases where that could show: steps that look at the
+## done, and the files they are made from are read once. These are the cases
+## where that could show: steps that look at the
 ## files, paths two steps write to, failures, and selective builds.
 
 import std/[importutils, json, options, os, sequtils, sets, strutils, tables, tempfiles, unittest]
 
 import accelerate
+import accelerate/config
 import accelerate/state as state_module
 import accelerate/action/run_workflow
 import accelerate/output
@@ -71,6 +73,53 @@ suite "Writing pages":
     check not site.build().failed
     check site.state.pages.len == 0
     check site.state.produced_outputs.len == 0
+
+  test "a source file is read once, until a command or a script has run":
+    write("src/parts/head.liquid", "old")
+    write("src/index.liquid", "{% render 'head.liquid' %}")
+    write("scripts/nothing.js", "")
+    let
+      site = open(load & liquid)
+      state = site.state
+      partials = %*{"glob": "**/*.liquid", "partial_directories": ["src/parts"]}
+      render = Step(module: "@liquid", extraConfig: partials)
+    state.source_files = @["index.liquid"]
+    state.render_filter.all = true
+    for step in [Step(command: "true"), Step(script: "nothing.js"),
+                 Step(command: "false", onFailure: some("continue"))]:
+      write("src/parts/head.liquid", "old")
+      state.runWorkflow(Workflow(name: "one", steps: @[render]))
+      write("src/parts/head.liquid", "new")
+      state.runWorkflow(Workflow(name: "two", steps: @[render]))
+      check state.pages["index.html"] == "old"
+      state.runWorkflow(Workflow(name: "three", steps: @[step, render]))
+      check state.pages["index.html"] == "new"
+      state.source_texts.clear()
+
+    write("public/page.html", "one")
+    check state.read_source(root / "public/page.html") == "one"
+    write("public/page.html", "two")
+    check state.read_source(root / "public/page.html") == "two"
+    check state.source_texts.len == 0
+
+    check not site.build().failed
+    check state.source_texts.len == 0
+
+  test "what a command or a script writes is what the steps after it read":
+    write("src/parts/head.liquid", "old head")
+    write("src/index.liquid", "old")
+    write("src/index.mustache", "old")
+    write("scripts/mark.js", "old, and no JavaScript")
+    write("scripts/change.js", """
+      writeFile("content/site.yaml", "name: second");
+      writeFile("src/index.liquid", "<p>{{ site.name }} {% render 'head.liquid' %}</p>");
+      writeFile("scripts/mark.js", "export default page => page.selectFirst('p').setAttr('id', 'x')");
+    """)
+    let with_parts = liquid.replace("}", ", partial_directories: [src/parts]}")
+    let built = open(load & with_parts & command("echo new head > src/parts/head.liquid") &
+      "      - {script: change.js}\n" & load & with_parts & mark).build()
+    check not built.failed
+    check page("index.html") == "<p id=\"x\">second new head\n</p>"
 
   test "a command finds the pages rendered before it, and can change them":
     let site = open(load & liquid &
