@@ -7,9 +7,16 @@
 ##               or hardlinked elsewhere is replaced rather than written
 ##               through, so the other links keep their content.
 
-import std/os
+##
+## Pages are not written as they are rendered. The engines hand them over with
+## `add_page`, `@postprocess` changes them in `state.pages`, and `write_pages`
+## writes them all when the workflows are done, or before something that may
+## look for them on disk.
+
+import std/[os, sets, strutils, tables]
 
 import ./config
+import ./logger
 import ./state
 
 const temporary_suffix* = ".tmp"
@@ -65,6 +72,34 @@ proc write_output*(state: State, path, content: string) =
       # is where a short page meets a full disk.
       if get_file_size(temporary) != content.len:
         raise newException(IOError, "could not write all of " & temporary)
+
+proc add_page*(state: State, output: string, html: sink string) =
+  ## A finished page, for `write_pages` to write. It takes the place of one
+  ## that another step rendered to the same path.
+  state.pages[output] = html
+  state.produced_outputs.incl(output)
+
+proc write_pages*(state: State) =
+  ## Write the pages that are waiting. One that cannot be written does not keep
+  ## the others from it, but the build fails with the names of those that could
+  ## not. Nothing is waiting afterwards, whatever happened.
+  var
+    pages = move(state.pages)
+    failed: seq[string]
+  state.pages = initOrderedTable[string, string]()
+  for output, html in pages.mpairs:
+    let path = state.output_path(output)
+    try:
+      if not path.parentDir.dirExists: createDir(path.parentDir)
+      state.write_output(path, html)
+      state.written_outputs.incl(output)
+    except CatchableError as e:
+      error "Failed writing ", output, ": ", e.msg
+      failed.add(output)
+      state.failures.add(BuildFailure(page: output, message: e.msg))
+  if failed.len > 0:
+    raise newException(IOError, $failed.len & " page(s) could not be written: " &
+      failed.join(", "))
 
 proc copy_output*(state: State, source, path: string) =
   case state.config.outputMode

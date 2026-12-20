@@ -1,10 +1,11 @@
-import os, json, strutils, times, options
+import os, json, sequtils, strutils, tables, times, options
 import ../portable_path
 
 import ../logger
 import ../state as state_module
 import ../config
 import ../run_command
+import ../output
 import ../script/[engine, state_host]
 import ./internal_functions/[copy, yaml_loader, markdown_renderer, postprocess]
 import ./internal_functions/step_helpers as sh
@@ -89,11 +90,44 @@ proc runScriptStep(step: Step, state: State) =
     raise newException(ValueError,
       "Only .js and .mjs scripts can be run: " & resolvedPath)
 
+proc reads_output(step: Step, state: State): bool =
+  ## Whether a step may look for the pages rendered so far on disk. A command or
+  ## a script can read anything. A module reads only its own directories, which
+  ## matters when one of them is inside the output directory or around it.
+  let directories = state.config.directories
+  var read: seq[string]
+  case step.stepKind
+  of "command", "script":
+    return true
+  else:
+    let name = step.module.strip.strip(trailing = false, chars = {'@'})
+    case name
+    of "copy", "markdown": discard  # @copy leaves the output directory out
+    of "yaml": read.add(directories.content)
+    of "postprocess": read.add(directories.scripts)
+    else:
+      read.add(directories.src)
+      for dir in step.partial_dirs:
+        read.add(if dir.isAbsolute: dir else: directories.root / dir)
+      # @mustache looks for partials below the root as well, which nearly
+      # always has the output directory in it. Only a page that is a partial
+      # itself matters there.
+      if toSeq(state.pages.keys).anyIt(it.endsWith(".mustache")): return true
+  let destination = state.resolve(directories.destination)
+  for dir in read:
+    if dir == "": continue
+    let dir = state.resolve(dir)
+    if dir.isRelativeTo(destination) or destination.isRelativeTo(dir): return true
+
 proc runStep*(step: Step, state: State) =
   if step.comment != "":
     info step.comment
 
   state.current_step = step
+
+  # Outside of the step's own error handling: a page that cannot be written
+  # fails the build, also when the step may fail.
+  if state.pages.len > 0 and step.reads_output(state): state.write_pages()
 
   let
     startTime = cpuTime()
@@ -138,6 +172,8 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
   notice indent, "Workflow: ", workflow.name
 
   # Evaluate condition
+  if state.pages.len > 0 and workflow.`if`.tests_files(state.env):
+    state.write_pages()
   if not evaluateCondition(workflow.`if`, state.env, state.working_directory):
     info indent, "Condition not met, skipping: ", workflow.`if`
     return

@@ -1,4 +1,4 @@
-import std/[envvars, json, options, os, sets, strtabs, strutils, times]
+import std/[envvars, json, options, os, sets, strtabs, strutils, tables, times]
 
 import ./config
 import ./run_command
@@ -86,9 +86,15 @@ type
     ## (source_path, output_path) of every page the route calculation
     ## produced this build, across workflows.
     routed_outputs*: seq[tuple[source: string, output: string]]
+    ## Rendered pages that are not on disk yet, by output path. See
+    ## output.nim, which adds them and writes them.
+    pages*: OrderedTable[string, string]
+    ## Output paths of the pages this build rendered and the assets it copied,
+    ## on disk or not.
+    produced_outputs*: OrderedSet[string]
     ## Output paths written this build, and outputs unlinked because their
     ## page ceased to exist — together, the deploy manifest.
-    rendered_outputs*: seq[string]
+    written_outputs*: OrderedSet[string]
     removed_outputs*: seq[string]
     ## What went wrong in this build, see run_workflow.nim.
     failures*: seq[BuildFailure]

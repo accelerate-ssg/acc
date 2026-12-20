@@ -113,7 +113,8 @@ proc ensure_render_filter*(state: State, step: Step) =
       if output notin before:
         added.add(output)
     for output in before:
-      if output notin now:
+      # Another step may have taken over the path, in this build already.
+      if output notin now and output notin state.produced_outputs:
         removed.add(output)
     added.sort()
     removed.sort()

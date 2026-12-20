@@ -59,11 +59,6 @@ proc run(step: Step, state: State) =
 
     if render_item.source_path.matches(stepGlob) and
        state.should_render(render_item, step.module):
-      let destination_path = state.output_path(render_item.output_path)
-
-      if not destination_path.parentDir.dirExists():
-        destination_path.parentDir.createDir()
-
       context["item"] = render_item.item
       context["items"] = render_item.items
       context["page"] = %*{"path": url_path(render_item.output_path)}
@@ -74,9 +69,8 @@ proc run(step: Step, state: State) =
       try:
         if render_item.source_path notin compiled:
           compiled[render_item.source_path] = compile_template(readFile(absolute_path))
-        state.write_output(destination_path,
+        state.add_page(render_item.output_path,
           compiled[render_item.source_path].render(context, partials))
-        state.rendered_outputs.add(render_item.output_path)
       except CatchableError as e:
         error "Failed rendering ", render_item.source_path, " -> ",
           render_item.output_path, ": ", e.msg

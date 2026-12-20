@@ -137,8 +137,30 @@ clears the read-only flag of its other hardlinks.
 The new file has the name of the target with `.tmp` added, and is deleted if
 writing fails. Only a build that is killed can leave one behind.
 
-The mode covers what `@copy`, `@liquid`, `@mustache` and `@postprocess` write. A `command:`
-or `script:` step writes its own files, in its own way.
+The mode covers the pages and what `@copy` copies. A `command:` or `script:`
+step writes its own files, in its own way.
+
+### When pages are written
+
+Rendered pages are kept in memory, where `@postprocess` changes them, and
+written when the workflows are done. Each page is written once, and a build
+needs memory for the pages it renders.
+
+They are written earlier when something may look for them in `destination`:
+
+- before a `command:` or `script:` step, which can then read and change them as
+  files. A later `@postprocess` reads a page from there, and writes it again if
+  it changes it
+- before a workflow whose `if:` tests for a file or a directory
+- before a template or `@yaml` step that reads from a directory inside
+  `destination` or around it, such as a partial directory
+
+So put commands that do not need the pages before the steps that render them.
+
+When two steps produce the same path, the last one wins. A build that fails
+still writes the pages that did render. A page that cannot be written fails the
+build, also when the step after it has `on_failure: continue`, and the next
+build renders it again.
 
 ## Build cache
 

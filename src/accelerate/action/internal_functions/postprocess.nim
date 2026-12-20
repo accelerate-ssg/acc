@@ -1,11 +1,13 @@
 ## `@postprocess`: run scripts over the HTML pages this build rendered.
 ##
-## A page is parsed once, handed to every script of the step in turn and
-## written once, and only if something changed. Only pages rendered by this
-## build are visited. In a selective build the others were left on disk as
+## A page is parsed once and handed to every script of the step in turn. It
+## comes from `state.pages` and goes back there, to be written with the rest.
+## Only one that is on disk already, because a command or a script ran since it
+## was rendered, is read from there, and it is written again only if something
+## changed. Only pages rendered by this build are visited. In a selective build the others were left on disk as
 ## an earlier build finished them, and a second run would do it all twice.
 
-import std/[json, monotimes, os, sets, strutils, times]
+import std/[json, monotimes, os, sets, strutils, tables, times]
 import ../../portable_path
 
 import ../../logger
@@ -43,7 +45,7 @@ proc run*(step: Step, state: State) =
 
   let page_glob = step.glob("**/*.html")
   var pages = initOrderedSet[string]()
-  for output in state.rendered_outputs:
+  for output in state.produced_outputs:
     if output.matches(page_glob): pages.incl output
   if pages.len == 0:
     info "No rendered pages to post-process"
@@ -70,12 +72,11 @@ proc run*(step: Step, state: State) =
   # As with rendering, a page that fails does not keep the others from
   # being finished; the step fails at the end and names them all.
   for output in pages:
-    let
-      path = state.output_path(output)
-      info = PageInfo(path: url_path(output), output: output, options: options,
-                      context: context)
+    let info = PageInfo(path: url_path(output), output: output, options: options,
+                        context: context)
     try:
-      let html = readFile(path)
+      let html = if output in state.pages: state.pages[output]
+                 else: readFile(state.output_path(output))
       doc[] = tokenize(html)
       for i, pass in passes:
         # What the script reads of the state is recorded as its own, for
@@ -91,7 +92,7 @@ proc run*(step: Step, state: State) =
           state.context.untrack()
       let processed = doc[].serialize
       if processed != html:
-        state.write_output(path, processed)
+        state.add_page(output, processed)
         inc changed
     except CatchableError as e:
       error "Failed post-processing ", output, ": ", e.msg

@@ -7,13 +7,14 @@
 ## survives a failed selective build, whose missing work is written down in
 ## `state.unfinished` for the next one.
 
-import std/[os, json, times, options, sets, strutils]
+import std/[os, json, times, options, sequtils, sets, strutils, tables]
 
 import ../logger
 import ../state as state_module
 import ../config
 import ../change_set
 import ../build_id
+import ../output
 import ./run_workflow
 import ./internal_functions/yaml_loader
 import ../types/render_state/file_list
@@ -103,11 +104,16 @@ proc write_manifest(state: State) =
   if state.config.directories.work == "":
     return
   let manifest = %*{
-    "rendered": state.rendered_outputs,
+    "rendered": state.written_outputs.toSeq,
     "removed": state.removed_outputs,
   }
   createDir(state.config.directories.work)
   writeFile(state.config.directories.work / "manifest.json", manifest.pretty)
+
+proc release(state: State) =
+  ## Let go of what only a running build needs.
+  state.pages = initOrderedTable[string, string]()
+  state.produced_outputs = initOrderedSet[string]()
 
 proc start(state: State) =
   ## Nothing of the build before this one is left in the state, except what
@@ -119,11 +125,27 @@ proc start(state: State) =
   state.changed_sources = @[]
   state.removed_sources = @[]
   state.routed_outputs = @[]
-  state.rendered_outputs = @[]
+  state.written_outputs.clear()
   state.removed_outputs = @[]
   state.tracked_scripts.clear()
   state.render_filter = RenderFilter()
   state.render_filter_ready = false
+  state.release()
+
+proc finish_pages(state: State) =
+  ## The workflows are done, and every page this build rendered that is still
+  ## waiting is in `state.pages` as it is going to be. Work on the finished pages
+  ## as a whole belongs here, before they are written.
+  state.write_pages()
+
+proc write_what_rendered(state: State) =
+  ## After a failure: the pages that did render are written all the same.
+  try: state.write_pages()
+  except CatchableError as e: debug "After the failure: ", e.msg
+
+proc finish_lists(state: State) =
+  ## A page that was deleted and then produced by another step is there.
+  state.removed_outputs.keepItIf(it notin state.written_outputs)
 
 proc produce(state: State) =
   ## Run the workflows over every source file. Each workflow narrows that by
@@ -167,13 +189,16 @@ proc produce(state: State) =
     else:
       warn "No workflows defined in config"
 
+  state.finish_pages()
+  state.finish_lists()
+
   state.context.previous_outputs = state.routed_outputs
   # A build that was told to trust the output directory knows only the pages
   # it rendered.
   if state.render_filter.all: state.has_previous_build = true
   state.write_manifest()
-  if state.rendered_outputs.len > 0 or state.removed_outputs.len > 0:
-    notice "Rendered ", $state.rendered_outputs.len, " page(s), removed ",
+  if state.written_outputs.len > 0 or state.removed_outputs.len > 0:
+    notice "Rendered ", $state.written_outputs.len, " page(s), removed ",
       $state.removed_outputs.len
 
 proc keep_unfinished(state: State, changes: ChangeSet) =
@@ -273,6 +298,8 @@ proc build*(state: State, changes: ChangeSet, found_at: Time): BuildResult =
     result.message = e.msg
     if state.failures.len == 0:
       state.failures.add(BuildFailure(message: e.msg))
+    state.write_what_rendered()
+    state.finish_lists()
     try:
       if e of Defect:
         # A bug in acc, which may have left the context in any condition.
@@ -288,7 +315,8 @@ proc build*(state: State, changes: ChangeSet, found_at: Time): BuildResult =
       state.has_previous_build = false
       state.unfinished = Unfinished(everything: true)
 
-  result.written = state.rendered_outputs
+  state.release()
+  result.written = state.written_outputs.toSeq
   result.removed = state.removed_outputs
   result.failures = state.failures
   result.full = state.render_filter.all
@@ -306,10 +334,14 @@ proc run*(state: State, workflow_name: string): BuildResult =
     state.has_previous_build = false
     state.looked_for_previous = true
     runWorkflow(state, workflow)
+    state.finish_pages()
   except Exception as e:
     result.message = e.msg
     if state.failures.len == 0:
       state.failures.add(BuildFailure(message: e.msg))
-  result.written = state.rendered_outputs
+    state.write_what_rendered()
+  state.finish_lists()
+  state.release()
+  result.written = state.written_outputs.toSeq
   result.removed = state.removed_outputs
   result.failures = state.failures

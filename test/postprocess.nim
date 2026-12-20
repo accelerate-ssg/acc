@@ -1,10 +1,11 @@
 ## @postprocess from configuration to written page: which pages a script
 ## is given, what it can do to them, and what a failure leaves behind.
 
-import std/[json, os, strutils, tempfiles, unittest]
+import std/[json, os, sets, strutils, tables, tempfiles, unittest]
 
 import accelerate/config
 import accelerate/state as state_module
+import accelerate/output
 import accelerate/action/internal_functions/postprocess
 
 suite "@postprocess":
@@ -18,10 +19,10 @@ suite "@postprocess":
       context: newContextStore())
 
     proc page(name, html: string) =
-      writeFile(root / "public" / name, html)
-      state.rendered_outputs.add name
+      state.add_page(name, html)
     proc script(name, source: string) = writeFile(root / "scripts" / name, source)
-    proc written(name: string): string = readFile(root / "public" / name)
+    proc written(name: string): string =
+      if name in state.pages: state.pages[name] else: readFile(root / "public" / name)
     proc step(scripts: seq[string], extra = newJObject()): Step =
       result = Step(module: "@postprocess", extraConfig: extra)
       result.extraConfig["scripts"] = %scripts
@@ -78,26 +79,36 @@ suite "@postprocess":
     check written("feed.xml") == "<p>"
     check written("old.html") == "<p>"
 
-  test "a page nothing changed is not written":
-    page "index.html", "<p >x</p >"
-    let before = getLastModificationTime(root / "public" / "index.html")
-    script "noop.js", "export default page => { page.select('p') }"
-    sleep 20
-    postprocess.run(step(@["noop.js"]), state)
-    check getLastModificationTime(root / "public" / "index.html") == before
+  test "nothing is written, and a page that is on disk already is read there":
+    page "held.html", "<p>"
+    page "saved.html", "<p>"
+    page "same.html", "<p >x</p >"
+    state.write_pages()
+    page "held.html", "<p>"
+    writeFile(root / "public" / "held.html", "<b>not this one</b>")
+    writeFile(root / "public" / "saved.html", "<p>changed since</p>")
+    script "mark.js", """export default page => {
+      if (page.output !== "same.html") page.selectFirst("p").setAttr("id", "x") }"""
+    postprocess.run(step(@["mark.js"]), state)
+    check state.pages["held.html"] == "<p id=\"x\">"
+    check state.pages["saved.html"] == "<p id=\"x\">changed since</p>"
+    check "same.html" notin state.pages
+    check readFile(root / "public" / "held.html") == "<b>not this one</b>"
+    check readFile(root / "public" / "saved.html") == "<p>changed since</p>"
 
-  test "the output mode applies to what is written back":
+  test "the output mode applies to the pages it changed":
     script "mark.js", "export default page => page.selectFirst('p').setAttr('id', 'x')"
     for mode in OutputMode:
-      state.config.outputMode = mode
-      page $mode & ".html", "<p>"
+      writeFile(root / "public" / ($mode & ".html"), "<p>")
       createHardlink(root / "public" / ($mode & ".html"), root / $mode)
     # A page that is read-only as well can only be replaced.
     setFilePermissions(root / "public" / "rename.html", {fpUserRead})
     for mode in OutputMode:
       state.config.outputMode = mode
-      state.rendered_outputs = @[$mode & ".html"]
+      state.produced_outputs.clear()
+      page $mode & ".html", "<p>"
       postprocess.run(step(@["mark.js"]), state)
+      state.write_pages()
       check written($mode & ".html") == "<p id=\"x\">"
     check readFile(root / "overwrite") == "<p id=\"x\">"
     check readFile(root / "rename") == "<p>"

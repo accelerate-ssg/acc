@@ -43,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Pages are written when the workflows are done, or before a step that may look
+  for them as files, instead of one by one as they render. A page that
+  `@postprocess` changes is written once instead of twice. A page that cannot
+  be written fails the build, also when its template step has
+  `on_failure: continue`. See
+  [When pages are written](docs/builds.md#when-pages-are-written).
 - A build that fails ends with one line that says why, also with
   `--log silent`, where it used to end with Nim's stack trace. The exit code is
   1, as before.
@@ -62,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pages of the steps after it kept their old content, also once the error was
   gone, until something they use was changed again. After a first build that
   failed, everything is built until one succeeds.
+- `@copy` no longer deletes a page that the same build rendered, or skips a
+  file that is to replace one. The manifest no longer lists a file as removed
+  that another step of the same build wrote.
 - A content file that is deleted in the same change as a partial, a script or
   `acc.yaml` no longer stays in the site when `--using=git` or `acc dev` then
   builds everything.

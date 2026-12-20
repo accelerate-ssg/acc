@@ -42,6 +42,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/log_entries.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/two_sites.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/output_modes.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/build_ids.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/page_writes.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/commands.nim
 
 # Run template engine tests (from the pitchfork/ directory)
@@ -198,8 +199,8 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   past `page_len`, which is where the page itself stops
 - `page_host.nim` puts a `Document` behind `script/types.PageHost`, the
   only thing a script engine sees of it. `@postprocess`
-  (`src/accelerate/action/internal_functions/postprocess.nim`) reads each page this
-  build rendered, runs the step's scripts over one document and writes it
+  (`src/accelerate/action/internal_functions/postprocess.nim`) takes each page this
+  build rendered, runs the step's scripts over one document and puts it
   back if it changed. User documentation: `docs/modules.md`
 - `script/state_host.nim` is the same for the build context. A script's
   reads are recorded under `@script <script> -> <output>`, which
@@ -208,9 +209,15 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   read that page never recorded
 
 **Output** (`src/accelerate/output.nim`, `src/accelerate/build_id.nim`):
-- Every module that writes site output goes through `write_output` or
-  `copy_output`, the only code that knows the output mode: `overwrite` (the
-  default for `acc dev`) or `rename` (the rest)
+- `write_output` and `copy_output` are the only code that knows the output
+  mode: `overwrite` (the default for `acc dev`) or `rename` (the rest)
+- No module writes a page. An engine hands it to `add_page`, `@postprocess`
+  changes it in `state.pages`, and `write_pages` writes them all.
+  `finish_pages` in `action/build.nim` is where that happens, and the place for
+  work on the finished pages as a whole
+- What may look at the output on disk has to have the pages written first.
+  `reads_output` in `run_workflow.nim` says which steps do, and a condition
+  that tests a file does too. A step that reads another directory is added there
 - `context.cache` describes one output directory. A build that saves it writes
   the same random id to `<work>/build-id` and `<destination>.build-id`, and a
   process loads the cache only while they agree. Both are deleted before a

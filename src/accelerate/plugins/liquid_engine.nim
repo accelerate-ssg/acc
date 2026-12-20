@@ -69,11 +69,6 @@ proc run(step: Step, state: State) =
   for render_item in state.render_state:
     if render_item.source_path.matches(stepGlob) and
        state.should_render(render_item, step.module):
-      let destination_path = state.output_path(render_item.output_path)
-
-      if not destination_path.parentDir.dirExists:
-        destination_path.parentDir.createDir
-
       # One consumer per page: the template reads the context lazily
       # through the arena, so this page's recorded reads are exactly the
       # data it depends on.
@@ -97,10 +92,9 @@ proc run(step: Step, state: State) =
           kind: vmString, stringVal: url_path(render_item.output_path))
         overlays["page"] = page
 
-        let output = compiled[render_item.source_path].render(
-          state.context.arena, state.context.root, overlays, partials)
-        state.write_output(destination_path, output)
-        state.rendered_outputs.add(render_item.output_path)
+        state.add_page(render_item.output_path,
+          compiled[render_item.source_path].render(
+            state.context.arena, state.context.root, overlays, partials))
       except CatchableError as e:
         error "Failed rendering ", render_item.source_path, " -> ",
           render_item.output_path, ": ", e.msg

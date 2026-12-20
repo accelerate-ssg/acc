@@ -9,6 +9,13 @@ proc search_dirs*(step: Step): seq[string] =
     for path in step.extraConfig["search_dirs"].getStr.split(','):
       result.add(path.strip)
 
+proc partial_dirs*(step: Step): seq[string] =
+  ## The directories a template step names for its partials.
+  if step.extraConfig != nil:
+    if step.extraConfig.hasKey("partial_directories"):
+      for path in step.extraConfig["partial_directories"]: result.add(path.getStr)
+    if step.extraConfig.hasKey("search_dirs"): result.add(step.search_dirs[1 .. ^1])
+
 proc glob*(step: Step, default: string = "**/*"): Glob =
   result = glob(default)
   if step.extraConfig != nil and step.extraConfig.hasKey("glob"):

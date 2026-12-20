@@ -68,6 +68,13 @@ proc condition_tokens(condition: string, env: StringTableRef): seq[string] =
   if in_token:
     result.add(token)
 
+const file_tests = ["-e", "-f", "-d"]
+
+proc tests_files*(condition: string, env: StringTableRef = nil): bool =
+  ## Whether the answer depends on what is on disk.
+  let tokens = condition_tokens(condition, env)
+  tokens.len == 2 and tokens[0] in file_tests
+
 proc evaluateCondition*(condition: string, env: StringTableRef = nil,
                         directory = ""): bool =
   ## A relative path in a file test starts in `directory`, or where the process
