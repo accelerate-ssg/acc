@@ -119,6 +119,11 @@ jobs:
           nim c -r --hints:off -p:src --threads:on --mm:orc --deepcopy:on \
             ${flags[@]+"${flags[@]}"} src/accelerate/script/engine.nim
 
+      - name: Check what the library imports
+        if: runner.os == 'Linux'
+        shell: bash
+        run: test/imports.sh
+
       - name: Build the smoke site
         shell: bash
         run: |

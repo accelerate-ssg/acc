@@ -35,8 +35,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed, was interrupted, or ran with `--no-cache` or as `acc run`.
   `acc clean` removes the file.
 
+- Acc can be used as a library. A Nim program that requires this package can
+  `import accelerate`, open any number of sites and build them, selectively or
+  in full, without starting a process for each. It gets lists of what was
+  written and removed, what failed as data, and the log through a callback. See
+  [docs/library.md](docs/library.md).
+
 ### Changed
 
+- A build that fails ends with one line that says why, also with
+  `--log silent`, where it used to end with Nim's stack trace. The exit code is
+  1, as before.
+- `acc dev` looks at the build id before it rebuilds. When `acc build` has built
+  to the same directories meanwhile it continues from there, and after
+  `acc clean` or `acc run` it builds everything.
 - `acc build` and `acc run` write with `rename`; `acc dev` still overwrites.
 - `--using=git` builds everything when there is no cached build to continue
   from. It used to render only the changed templates' pages, and the build
@@ -46,6 +58,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `acc dev` does what a failed rebuild left undone. When a step failed, the
+  pages of the steps after it kept their old content, also once the error was
+  gone, until something they use was changed again. After a first build that
+  failed, everything is built until one succeeds.
+- A content file that is deleted in the same change as a partial, a script or
+  `acc.yaml` no longer stays in the site when `--using=git` or `acc dev` then
+  builds everything.
 - A mapping given as a step option is loaded as data. It used to become one
   string with the YAML library's own rendering of it.
 

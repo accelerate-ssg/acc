@@ -23,6 +23,9 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/action/intern
 # End-to-end: build test/smoke_site with a built binary and check its output
 test/smoke_site.sh ./acc
 
+# The accelerate library imports nothing of the command
+test/imports.sh
+
 # HTML post-processing
 for m in tags attrs document selector picture_sources page_host; do
   nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/types/html/$m.nim
@@ -304,7 +307,9 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 
 Dependencies are declared in `acc.nimble` and resolved by nimble — there is no
 vendored `deps/` tree and no Atlas workspace. `nimble install -y` from a fresh
-checkout is enough to build.
+checkout is enough to build. The package installs the command, and
+`accelerate.nim` with `accelerate/` for programs that use the library. Those do
+not get `src/nim.cfg`, so a define set there has to be in `docs/library.md` too.
 
 - Third party: glob, yaml (NimYAML), docopt, markdown, regex, ws. markdown is
   pinned to the head of nim-markdown's pull request 78 and matches with regex,

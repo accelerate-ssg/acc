@@ -1,7 +1,7 @@
 ## The `acc` command: arguments, finding out what changed, the terminal and
 ## the exit code. Everything that builds is in `accelerate`.
 
-import std/[json, options, os, sequtils, times]
+import std/[json, options, sequtils, times]
 
 import ./accelerate
 import ./accelerate/logger

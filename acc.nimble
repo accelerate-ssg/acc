@@ -8,6 +8,11 @@ srcDir = "src"
 bin = @["acc"]
 paths = @[".","src"]
 
+# The package is the `acc` command and the accelerate library. Nimble installs
+# only the command unless it is told what a program may import.
+installFiles = @["accelerate.nim"]
+installDirs = @["accelerate"]
+
 
 # Dependencies
 #

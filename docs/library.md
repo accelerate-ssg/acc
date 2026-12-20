@@ -351,29 +351,24 @@ the `BuildResult`, and another host learns it from whatever runs its builds.
 |---|---|---|
 | `logger.nim` | debug, info, warnings and errors | `devserver` has an `on_log` callback with a level, a message and a context. The command passes the entries to the logger. |
 | `portable_path.nim` | one call, `portable`, which turns `\` into `/` on Windows | That one line, written in `devserver`. |
-| `ChangeSet` | passing on what the watcher saw | Two lists of paths. |
-| `State`, `Config` | folders, port, build, context | Arguments, and the rest is in the command. |
+| `Site` | folders, build, context, and telling the build id from a change | Arguments, and the rest is in the command. |
 
 So nothing has to be shared. The level is the one thing both define, as an enum
 of their own.
 
 # Keeping them apart
 
-One script, `test/imports.sh`, compiles a file that only imports `accelerate` and
-one that only imports `devserver` and `devserver/watcher`. It has the compiler list
-every module they pull in (`nim genDepend`), and fails if it finds
+`test/imports.sh` takes a file that only imports `accelerate` and has the compiler
+list every module it pulls in (`nim genDepend`). It fails if it finds
+`asynchttpserver`, `asyncdispatch`, `asyncnet`, `ws`, `docopt`, or any module of
+the command, such as the file watcher. It also looks at `acc` itself and fails if
+it does *not* find them there, so that a renamed module cannot make the check
+pass by finding nothing.
 
-- for `accelerate`: `asynchttpserver`, `asyncdispatch`, `asyncnet`, `ws`, the
-  watcher, `docopt`, or anything from `devserver`
-- for `devserver`: `pitchfork`, the arena store, `yaml`, `quickjs`, `markdown`,
-  `docopt`, or anything from `accelerate`
-
-It also looks at `acc` itself and fails if it does *not* find them there, so that
-a renamed module cannot make the check pass by finding nothing.
-
-Tried on today's modules, the build already pulls in no HTTP, websocket or watcher
-code, only `docopt` through `config.nim`. The packages and the watcher that
-`devserver` is to be made from pull in none of the build's.
+With `devserver` it gets a second half, for a file that only imports `devserver`
+and `devserver/watcher`. That one must not find `pitchfork`, the arena store,
+`yaml`, `quickjs`, `markdown`, `docopt`, or anything from `accelerate`. The
+packages and the watcher it is to be made from pull in none of these.
 
 # Compiling a host
 
@@ -381,9 +376,9 @@ code, only `docopt` through `config.nim`. The packages and the watcher that
 requires "https://github.com/accelerate-ssg/acc.git"
 ```
 
-The package gives the `acc` command and both libraries. Nimble fetches what all
-of it needs, but only what a host imports is compiled into it. Compile a host that
-uses `accelerate` with
+The package gives the `acc` command and the library. Nimble fetches what both
+need, but only what a host imports is compiled into it. It takes Nim 2.4.4 and
+the nimble that comes with it. Compile a host with
 
 ```
 --threads:on --mm:orc -d:"features.markdown.regex"
@@ -395,8 +390,6 @@ production: a debug build aborts the process if the JavaScript engine is closed
 with a value still held. With `--panics:on` a bug in acc ends the process instead
 of failing the build.
 
-Acc's own modules have names like `config`, `logger` and `state`. Nim looks
-them up in one list of directories for the whole program. A host with a module
-of the same name gets acc's, or acc gets the host's, depending on which path
-comes first. So they are moved into a directory of their own, and imported by
-relative path, before the library is released.
+Import `accelerate` and nothing below it. The modules in `accelerate/` are its
+own and may change at any time. They do not get in the way of a host's modules
+with the same names, such as `config` or `logger`.
