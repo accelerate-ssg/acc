@@ -14,17 +14,14 @@
 ##   crosses threads.
 
 import asynchttpserver, asyncdispatch, os, strutils, ws, random, sequtils, json, terminal, uri
-import std/[sets, times, options]
+import std/[sets, options]
 when defined(windows):
   from std/winlean import WSAEADDRINUSE
 else:
   from std/posix import EADDRINUSE
 
-import global_state
+import accelerate
 import logger
-import build
-import change_set
-import build_id
 import portable_path
 import fswatch
 
@@ -39,6 +36,9 @@ const
 
 var clients: seq[tuple[id: string, socket: WebSocket]]
   ## Every connected tab. Only touched from the dispatcher thread.
+
+var site: Site
+  ## The site being served, as above.
 
 proc generate_id() : string =
   result = ""
@@ -111,7 +111,7 @@ proc process_websocket(request: Request) {.async.} =
 
 proc context_as_json(): string {.gcsafe.} =
   {.cast(gcsafe).}:
-    result = $state.context
+    result = $site.context
 
 proc resolved(path: string): string =
   ## Absolute and normalized, and with symlinks resolved where the path
@@ -233,7 +233,7 @@ proc handle_request( root_dir: string, source_root: string ): (proc( request: Re
     else:
       await process_request(request, root_dir, source_root)
 
-proc rebuild(changes: ChangeSet) {.gcsafe.} =
+proc rebuild(changed, removed: seq[string]) {.gcsafe.} =
   ## Rebuild for a batch of watcher events — selectively, through the
   ## same classifier and render filter CLI builds use — then persist the
   ## context and tell the tabs.
@@ -241,17 +241,13 @@ proc rebuild(changes: ChangeSet) {.gcsafe.} =
     let old_parsing_context = get_parsing_context()
     set_parsing_context("rebuild")
 
-    try:
-      let stamp = getTime()
-      build( state, changes )
-      state.save_context_cache( stamp )
-      broadcast_reload()
-
-    except CatchableError as e:
-      error "Rebuild failed: ", e.msg
+    let built = site.build(changed, removed)
+    if built.failed:
+      error "Rebuild failed: ", built.message
       error "Serving the previous build; fix the error and save to rebuild."
-    finally:
-      set_parsing_context(old_parsing_context)
+    else:
+      broadcast_reload()
+    set_parsing_context(old_parsing_context)
 
 proc watch_for_changes(channel: ptr Channel[Event]) {.async.} =
   ## Poll the watcher's channel. When something arrives, wait a moment
@@ -279,7 +275,7 @@ proc watch_for_changes(channel: ptr Channel[Event]) {.async.} =
       let full = absolutePath(event.path)
       # Every rebuild writes the id, inside src when the output directory is,
       # and would set off the next one.
-      if state.config.is_build_id_event(full):
+      if site.is_own_file(full):
         continue
       # A rename arrives as two events, the old path and the new one — on
       # inotify and the Windows backend as a matter of course. Classifying
@@ -297,7 +293,7 @@ proc watch_for_changes(channel: ptr Channel[Event]) {.async.} =
       continue
 
     debug "Change detected: ", (changed.toSeq & removed.toSeq).join(", ")
-    rebuild(ChangeSet(changed: changed.toSeq, removed: removed.toSeq))
+    rebuild(changed.toSeq, removed.toSeq)
 
 proc accept_requests( server: AsyncHttpServer,
                       callback: proc (request: Request): Future[void] {.closure, gcsafe.}
@@ -346,19 +342,21 @@ proc bind_port( server: AsyncHttpServer, requested: Option[int] ): Port =
       ". Pass --port to choose one."
   quit(1)
 
-proc dev_server*( state: State ) =
+proc dev_server*( served: Site, port: Option[int] ) =
+  site = served
   var server = new_async_http_server()
 
   let
     current_dir = get_current_dir()
-    dest_dir = state.config.directories.destination
-    src_dir = state.config.directories.src
+    dest_dir = site.directories.destination
+    src_dir = site.directories.src
+    content_dir = site.directories.content
     server_root_dir = if dest_dir != "": relative_path(dest_dir, current_dir) else: current_dir
     source_root = if src_dir != "": relative_path(src_dir, current_dir) else: current_dir
 
   randomize()
 
-  let bound_port = server.bind_port(state.config.devPort)
+  let bound_port = server.bind_port(port)
 
   # Sized from the message: the port is not a fixed four digits.
   let
@@ -372,13 +370,9 @@ proc dev_server*( state: State ) =
   # whatever rendered, report the failure, and let the next file change
   # trigger a rebuild. The cache gives the first edit the same precision
   # as every later one.
-  discard state.load_context_cache()
-  try:
-    let stamp = getTime()
-    build( state )
-    state.save_context_cache( stamp )
-  except CatchableError as e:
-    error "Initial build failed: ", e.msg
+  let built = site.build()
+  if built.failed:
+    error "Initial build failed: ", built.message
     error "Serving what rendered; fix the error and save to rebuild."
 
   var channel: Channel[Event]
@@ -390,9 +384,8 @@ proc dev_server*( state: State ) =
   var watches = @[
     Watch(path: src_dir)
   ]
-  if state.config.directories.content != "" and
-     state.config.directories.content.dirExists:
-    watches.add(Watch(path: state.config.directories.content))
+  if content_dir != "" and content_dir.dirExists:
+    watches.add(Watch(path: content_dir))
 
   var watcherConfig = newWatcherConfig(watches, nil, channel)
 

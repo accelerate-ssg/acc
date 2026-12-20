@@ -1,12 +1,4 @@
 type
-  Action* = enum
-    ActionNone, ActionBuild, ActionDev, ActionTest,
-    ActionClean, ActionRun, ActionInit
-
-  LogLevel* = enum
-    lvlAll, lvlDebug, lvlInfo, lvlNotice,
-    lvlWarn, lvlError, lvlFatal, lvlNone
-
   OutputMode* = enum
     ## How output files are written, see output.nim.
     OutputRename = "rename", OutputOverwrite = "overwrite"
@@ -58,23 +50,8 @@ type
                               ## where `{a.b}` falls back to grouping
                               ## collection `a` by attribute `b` when no
                               ## context node exists at path `a.b`.
-    action*: Action
-    logLevel*: LogLevel
-    runWorkflow*: string
-    showMe*: string
-    ## How `acc build` finds out what changed: "full" (default), "git",
-    ## or "mtime" once persisted state carries a baseline.
-    changeStrategy*: string
-    ## Baseline git ref for changeStrategy "git".
-    changeSince*: string
     ## Load the persisted context before building and save it after.
     useCache*: bool
-    ## Dev server port from `--port`. When unset the server takes the
-    ## first free port at or above the default, so several sites can be
-    ## served at once; an explicit value is used as given or not at all.
-    devPort*: Option[int]
-    ## From `--output`, otherwise overwrite for `acc dev` and rename for the
-    ## rest.
     outputMode*: OutputMode
     directories*: Directories
     workflows*: seq[Workflow]

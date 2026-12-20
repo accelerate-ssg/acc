@@ -1,17 +1,16 @@
 # Acc as libraries
 
-> **This is a design.** Neither `accelerate` nor `devserver` exists as a module
-> yet. What already holds is marked *in place*: a site's state is its own,
-> importing acc's modules does nothing, and a program can take the log. The rest
-> is written down here to be built, and may still change.
-
-Acc becomes two libraries and a command:
+Acc is a library and a command, and is to become two libraries and a command:
 
 ```
 accelerate   builds sites           imports std, the template, YAML, JavaScript and markdown packages
 devserver    serves built folders   imports std, ws and glob
 acc          the command            imports accelerate and devserver, and docopt
 ```
+
+> `accelerate` exists and is what `acc` builds with. **`devserver` is a
+> design.** Its part below may still change, and until it exists the
+> development server is part of the command.
 
 The two libraries do not import each other, and share no types. `acc dev` is
 what connects them: a reported change is built by `accelerate`, and the command
@@ -49,38 +48,103 @@ site.close()
 
 | Name | What it does |
 |---|---|
-| `open_site(root, options)` | Reads the config and the cached context. Raises `SiteError` when the config is missing or wrong. |
+| `open_site(root, options)` | Reads the config. Raises `SiteError` when it is missing or wrong. |
 | `site.build()` | Builds every page. |
 | `site.build(changed, removed)` | Builds what the named files affect, as `acc build --using=git` does with the files git names. |
-| `site.close()` | Drops the site. The next `open_site` continues from the cache. |
+| `site.close()` | Drops the site. It cannot be used after that. |
 
-`SiteOptions` has `config`, `source`, `destination`, `work`, the output mode,
-`use_cache`, `env`, `working_directory`, `on_log` and `log_level`. What is left
-out comes from `acc.yaml`.
+These are for programs that do more of what the command does:
 
-`build` returns a `BuildResult` with `written`, `removed` and `failures`, and
-does not raise for anything that is wrong with the site. Each failure has the
-step, the message, and the page if it was one page that failed. The lists are
-what `manifest.json` has: paths relative to the destination, and only what this
-build wrote or removed.
+| Name | What it does |
+|---|---|
+| `read_config(root, file, overrides)`, `open_site(config, options)` | The two halves of `open_site(root, options)`, for a host that looks at the config or makes its own. |
+| `site.run_workflow(name)` | Runs one workflow, as `acc run` does. It renders no pages. |
+| `site.previous_build`, `site.cache_problem` | When the build in the cache was made, if it can be continued from, and if there is one that cannot, why. |
+| `site.config`, `site.directories`, `site.context` | The config, its directories as absolute paths, and a copy of the site's state as JSON. |
+| `site.loaded_content`, `site.is_own_file(path)` | The content files the site holds, and whether a path is the [build id](builds.md#one-cache-one-output-directory), for a host that finds changes itself. |
+
+### Options
+
+What is left out comes from `acc.yaml`, or is as the table says.
+
+| Field | Default | |
+|---|---|---|
+| `config` | `acc.yaml` | The config file |
+| `source`, `destination`, `work`, `build` | | Replace the directories in the config |
+| `output` | `OutputRename` | [How output files are written](builds.md#how-output-is-written) |
+| `use_cache` | `true` | Load and save the [cache](builds.md#build-cache) |
+| `trust_output` | `false` | Let a change list narrow the build although there is no earlier one, see below |
+| `env` | none | Variables for conditions and commands |
+| `working_directory` | the root | Where commands and scripts run |
+| `on_log`, `log_level` | silent, `lvlInfo` | Where the log goes |
+| `owns_process` | `false` | The site is all the process is there for: commands use its input and output, and a workflow's variables are set in it. For programs like `acc`. |
+
+### The result
+
+`build` returns a `BuildResult`, and does not raise for anything that is wrong
+with the site.
+
+| Field | |
+|---|---|
+| `written`, `removed` | The output files this build wrote and deleted, as in [`manifest.json`](builds.md#the-build-manifest): relative to the destination, and only these |
+| `failures` | What went wrong, empty when the build succeeded. Each has the `step`, the `message`, and the `page` if it was one page that failed. A step with `on_failure: continue` is not among them. |
+| `message` | The same in one line. `built.failed` says whether there is one. |
+| `full`, `full_reason` | Whether everything was built, and if that was not asked for, why |
 
 The library never ends the process, parses arguments, installs signal handlers
 or prints. Finding out what changed, the terminal, `--show-me` and exit codes
 belong to the command.
 
+## When a change list is enough
+
+`site.build(changed, removed)` builds little only when it knows what is in the
+output directory. Otherwise it builds everything, and the result has `full` set
+and the reason in `full_reason`. That happens when
+
+- there is no earlier build to continue from: the site was never built, the last
+  build did not finish, `use_cache` was off, or the output directory belongs to
+  another build. A [build id](builds.md#one-cache-one-output-directory) in the
+  work directory and next to the output directory tells. It is looked at before
+  every build, so two processes may build the same site in turns: the one that
+  finds the other's build continues from its cache.
+- a file changed whose effect is not tracked: a partial, a script, `acc.yaml`
+
+The cache is read at the first build, or when `previous_build` is asked for, and
+saved after every build that succeeded.
+
+A host without the cache that knows the output to be that of the site before the
+changes can set `trust_output`. Changed templates then build their own pages
+only, as with `acc build --using=git --no-cache`. A content change still builds
+everything, since nothing says which pages read it.
+
+`acc.yaml` is read when the site is opened. After a change to it, close the site
+and open it again.
+
+A plain `site.build()` is what `acc build` is. It does not notice a content file
+that was deleted since the previous build: name it in `removed`, or build
+without the cache.
+
 ## After a failed build
 
-The site is still open and can be built again, and so can every other site (*in
-place*). Pages that did render are written and listed. The changes of a failed
-build are kept and added to the next one, so a host that only passes what is new
-does not have to remember them. After a full build that failed, the next one is
-full.
+The site is still open and can be built again, and so can every other site.
+Pages that did render are written and listed.
+
+What a failed build left undone is kept with the site and done by the next one,
+so a host that only passes what is new does not have to remember it. The pages
+that still have to be rendered are kept, not only the changed files, so the next
+build is as small as it can be. `site.build([])` tries again with no new change.
+After a full build that failed, the next one is full.
+
+Nothing of this is saved. A site that is closed after a failed build, or whose
+process ended in the middle of one, is built in full the next time. That build
+does not know which files the earlier ones left in the output directory, so
+outputs of pages that are gone stay there. Empty the directory first if that
+matters.
 
 ## What is per site, and what the process shares
 
 Each site has its own config, context, dependency records, environment and
-results (*in place*, except for `@copy`). These are shared by every site in the
-process:
+results. These are shared by every site in the process:
 
 - the template engines and the Liquid filters, which are registered once, before
   the first site is opened, and only read after that
@@ -97,23 +161,24 @@ is kept with its site. The site's conditions see it, as do the commands it
 starts, those in a script included, and no other site does. Every build starts
 without the variables of the one before it. The environment of
 the process is read but never changed, because a C library in another thread may
-be reading it (*in place*). One effect is that a variable acc itself would react
+be reading it. One effect is that a variable acc itself would react
 to, like `TZ` for dates in a template, has to be set by the host. The `acc`
-command still sets the variables in its own process, as it always has.
+command sets the variables in its own process too, with `owns_process`.
 
 **Working directory.** It belongs to the process, so the library does not change
-it. Commands and scripts run in `working_directory`, by default the site's root.
-The `acc` command passes the directory it was started from, which is what it
-does today. Nim's `startProcess` cannot be given the directory, since on some
-platforms it changes that of the whole process for a moment. The command is
-started through the shell with a `cd` in front instead, and `readFile` and
-`writeFile` in a script resolve their paths themselves.
+it. Commands and scripts run in `working_directory`, by default the site's root,
+and the file tests in a condition start there. The `acc` command passes the
+directory it was started from. Nim's `startProcess` is not given the directory,
+since on some platforms it changes that of the whole process for a moment. The
+shell that runs the command does a `cd` first instead, and on Windows, where
+there is no shell, the system starts the program in it.
 
 **Commands.** A `command` step and a script's `exec` are processes started by the
 host. Their output goes to the log, one entry per line, and not to the host's
-own output. There is no timeout, so a command that hangs holds the build.
+own output, and they have nothing to read. There is no timeout, so a command that
+hangs holds the build.
 
-**Logging.** Acc is silent until it is given a handler (*in place*). A handler
+**Logging.** Acc is silent until it is given a handler. A handler
 gets a `LogEntry` with the level, label, message and time, and for a debug entry
 the place in the source. It is called at once on the thread that builds, so it
 should do no more than put the entry in a queue. It must not raise, which the

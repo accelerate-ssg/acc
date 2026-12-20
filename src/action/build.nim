@@ -1,47 +1,101 @@
+## One build of a site, from what changed to what was written, and the context
+## cache that lets the next one continue from it.
+##
+## What a build may narrow against is `state.has_previous_build`: the context
+## describes everything in the output directory. It is there after a full build
+## that succeeded, in this process or in the one that saved the cache, and it
+## survives a failed selective build, whose missing work is written down in
+## `state.unfinished` for the next one.
+
 import std/[os, json, times, options, sets, strutils]
 
 import logger
-import global_state
+import state as state_module
+import config
 import change_set
 import build_id
 import action/run_workflow
 import action/internal_functions/yaml_loader
 import types/render_state/file_list
 import plugins/git_filter
+import render_filter
+
+type
+  BuildResult* = object
+    written*, removed*: seq[string]
+      ## The output files this build wrote and deleted, relative to the
+      ## destination. A failed build lists what it had done by then.
+    failures*: seq[BuildFailure]
+      ## Empty when the build succeeded.
+    message*: string
+      ## Why it failed, in one line.
+    full*: bool
+      ## Everything was built, asked for or not.
+    full_reason*: string
+      ## Why, when only changes were asked for.
+
+proc failed*(built: BuildResult): bool = built.failures.len > 0
 
 proc cache_file(state: State): string =
   if state.config.directories.work == "": ""
   else: state.config.directories.work / "context.cache"
 
-proc has_context_cache*(state: State): bool =
-  state.config.useCache and state.cache_file != "" and
-    state.cache_file.fileExists
-
-proc load_context_cache*(state: State): Option[Time] =
+proc load_context_cache(state: State) =
   ## Continue from the persisted context of the previous build, if the
   ## cache is enabled and present and describes what is in the output
-  ## directory. Returns the previous build's stamp.
-  if not state.has_context_cache:
+  ## directory.
+  state.cache_problem = ""
+  state.previous_stamp = none(Time)
+  state.build_id = ""
+  if not state.config.useCache or state.cache_file == "" or
+     not state.cache_file.fileExists:
     return
-  let problem = state.config.build_id_problem
-  if problem != "":
-    notice "Ignoring the cached context: ", problem, "."
+  state.cache_problem = state.config.build_id_problem
+  if state.cache_problem != "":
+    notice "Ignoring the cached context: ", state.cache_problem, "."
     return
-  let loaded = loadCache(state.cache_file)
-  if loaded.isSome:
-    state.context = loaded.get.store
-    state.has_previous_build = true
-    state.output_complete = true
-    registerContentLoaders(state)
-    notice "Continuing from the cached context of the previous build."
-    result = some(loaded.get.stamp)
+  let
+    id = state.config.work_id
+    loaded = loadCache(state.cache_file)
+  if loaded.isNone:
+    state.cache_problem = "it could not be read"
+    return
+  state.context = loaded.get.store
+  state.has_previous_build = true
+  state.build_id = id
+  state.previous_stamp = some(loaded.get.stamp)
+  registerContentLoaders(state)
+  notice "Continuing from the cached context of the previous build."
 
-proc save_context_cache*(state: State, stamp: Time) =
-  if state.config.useCache and state.cache_file != "":
-    state.context.saveCache(state.cache_file, stamp)
-    # The ids are still there when nothing needed building.
-    if state.output_complete and state.config.build_id_problem != "":
-      state.config.renew_build_id()
+proc forget(state: State) =
+  ## Drop what is known of the output directory, except for the files in it
+  ## that are this site's to delete.
+  let outputs = state.context.previous_outputs
+  state.context = newContextStore()
+  state.context.previous_outputs = outputs
+  registerContentLoaders(state)
+  state.has_previous_build = false
+
+proc continue_previous_build*(state: State) =
+  ## Make the context that of the build whose output is there. The first time
+  ## that takes the cache. After that the context is already here, unless
+  ## another process has built to the same directories since.
+  if state.looked_for_previous:
+    if not state.has_previous_build or state.config.has_build_id(state.build_id):
+      return
+    notice "The output directory is no longer as the previous build left it."
+    state.forget()
+  state.looked_for_previous = true
+  state.load_context_cache()
+
+proc save_context_cache(state: State, stamp: Time) =
+  if not state.config.useCache or state.cache_file == "" or
+     not state.has_previous_build:
+    return
+  state.context.saveCache(state.cache_file, stamp)
+  # The ids are still there when nothing needed building.
+  if state.build_id == "":
+    state.build_id = state.config.renew_build_id()
 
 proc write_manifest(state: State) =
   ## What this build produced and retired — exactly what a deploy needs
@@ -55,28 +109,33 @@ proc write_manifest(state: State) =
   createDir(state.config.directories.work)
   writeFile(state.config.directories.work / "manifest.json", manifest.pretty)
 
-proc build*( state: State, source_files: seq[string] ) =
-  ## Builds exactly the files the caller names. Each workflow still narrows this
-  ## list by its own step globs, so a step only ever sees what it asked for.
-  state.source_files = source_files
-  # Shas are resolved afresh each build; the arena keeps the previous ones
-  # so only a changed sha counts as a write.
-  reset_git_lookup( state.context, state.config.directories.root )
-
-  # Selective rendering state for this build: narrow only when there is
-  # something to narrow by.
-  state.render_filter = RenderFilter(
-    all: state.changed_content.len == 0 and state.changed_sources.len == 0)
-  state.render_filter_ready = false
+proc start(state: State) =
+  ## Nothing of the build before this one is left in the state, except what
+  ## is meant to be.
+  state.env = nil
+  for (key, value) in state.base_env: state.set_env(key, value)
+  state.failures = @[]
+  state.changed_content = @[]
+  state.changed_sources = @[]
+  state.removed_sources = @[]
   state.routed_outputs = @[]
   state.rendered_outputs = @[]
   state.removed_outputs = @[]
   state.tracked_scripts.clear()
+  state.render_filter = RenderFilter()
+  state.render_filter_ready = false
+
+proc produce(state: State) =
+  ## Run the workflows over every source file. Each workflow narrows that by
+  ## its own step globs, so a step only ever sees what it asked for.
+  state.source_files = init_source_files(state.config)
+  # Shas are resolved afresh each build; the arena keeps the previous ones
+  # so only a changed sha counts as a write.
+  reset_git_lookup( state.context, state.config.directories.root )
 
   let
     build_dir = state.config.directories.build
     dest_dir = state.config.directories.destination
-    current_directory = get_current_dir()
 
   if build_dir != "" and not build_dir.dir_exists():
     debug "Creating directory ", build_dir
@@ -88,73 +147,169 @@ proc build*( state: State, source_files: seq[string] ) =
 
   # From here on the output directory is neither the previous build's nor
   # this one's.
-  let was_complete = state.output_complete
-  state.output_complete = false
+  state.build_id = ""
   state.config.remove_build_id()
 
   notice "Building..."
 
-  try:
-    # Find and run the "build" workflow, or run all workflows if none named "build"
-    var found = false
-    for wf in state.config.workflows:
-      if wf.name == "build":
-        runWorkflow(state, wf)
-        found = true
-        break
+  # Find and run the "build" workflow, or run all workflows if none named "build"
+  var found = false
+  for wf in state.config.workflows:
+    if wf.name == "build":
+      runWorkflow(state, wf)
+      found = true
+      break
 
-    if not found:
-      if state.config.workflows.len > 0:
-        info "No 'build' workflow found, running all workflows"
-        runAllWorkflows(state)
-      else:
-        warn "No workflows defined in config"
-  finally:
-    # Whatever happened, the next build narrows against this one and the
-    # change lists are consumed.
-    state.context.previous_outputs = state.routed_outputs
-    state.has_previous_build = true
-    state.changed_content = @[]
-    state.changed_sources = @[]
-    state.removed_sources = @[]
-    set_current_dir( current_directory )
+  if not found:
+    if state.config.workflows.len > 0:
+      info "No 'build' workflow found, running all workflows"
+      runAllWorkflows(state)
+    else:
+      warn "No workflows defined in config"
 
+  state.context.previous_outputs = state.routed_outputs
+  # A build that was told to trust the output directory knows only the pages
+  # it rendered.
+  if state.render_filter.all: state.has_previous_build = true
   state.write_manifest()
-  state.output_complete = was_complete or state.render_filter.all
   if state.rendered_outputs.len > 0 or state.removed_outputs.len > 0:
     notice "Rendered ", $state.rendered_outputs.len, " page(s), removed ",
       $state.removed_outputs.len
 
-proc build*( state: State ) =
-  ## A full build: every source file, less the blacklist and the partials.
-  state.changed_content = @[]
-  state.changed_sources = @[]
-  state.removed_sources = @[]
-  state.build( init_source_files( state.config ))
+proc keep_unfinished(state: State, changes: ChangeSet) =
+  ## Write down what a failed build has left undone. The changed files alone
+  ## would not say: the ones that loaded are in the context by now, so loading
+  ## them again finds no difference and names no pages. So the pages are kept
+  ## too. Those that did render are among them, since the steps after the one
+  ## that failed have not seen them.
+  let before = state.context.previous_outputs
+  if not state.render_filter.all:
+    state.compute_stale()
 
-proc build*( state: State, changes: ChangeSet ) =
-  ## Build what a change set implies: everything when the classifier says
-  ## so, nothing when nothing changed, and otherwise a selective build —
-  ## routing everything, rendering the pages the changes reach.
-  let decision = classify( state.config, changes )
+  # Until a build has succeeded, the output holds files of the previous one as
+  # well as of this one. Both are the next one's to delete.
+  var
+    known = initHashSet[string]()
+    outputs = before
+  for (_, output) in before: known.incl(output)
+  for (source, output) in state.routed_outputs:
+    if not known.containsOrIncl(output):
+      outputs.add((source, output))
+      state.render_filter.pages.incl(output)
+  let gone = state.removed_outputs.toHashSet
+  state.context.previous_outputs = @[]
+  for entry in outputs:
+    if entry.output notin gone: state.context.previous_outputs.add(entry)
 
-  if decision.full:
-    if decision.reason != "":
-      notice "Rebuilding everything: ", decision.reason
-    state.build()
-    return
+  if state.render_filter.all:
+    state.has_previous_build = false
+    state.unfinished = Unfinished(everything: true)
+  else:
+    state.unfinished = Unfinished(changes: changes.changed & changes.removed,
+      pages: state.render_filter.pages, modules: state.render_filter.modules_all)
 
-  if decision.sources.len == 0 and decision.content.len == 0 and
-     decision.removed_sources.len == 0 and decision.removed_content.len == 0:
-    notice "No changes detected, nothing to build."
-    return
+proc with_unfinished(state: State, changes: ChangeSet): ChangeSet =
+  ## The changes of the build before, if it failed, and the new ones. What is
+  ## on disk now says which of them are removals: a file that was removed then
+  ## may be back, and one that was changed may be gone.
+  result.full = changes.full
+  var seen = initHashSet[string]()
+  for path in state.unfinished.changes & changes.changed & changes.removed:
+    if seen.containsOrIncl(path): continue
+    if path.fileExists or path.dirExists: result.changed.add(path)
+    else: result.removed.add(path)
 
-  for path in decision.removed_content:
-    state.unload( path )
+proc build*(state: State, changes: ChangeSet, found_at: Time): BuildResult =
+  ## Build what a change set implies: everything when there is nothing to
+  ## narrow against or the classifier says so, nothing when nothing changed,
+  ## and otherwise a selective build — routing everything, rendering the pages
+  ## the changes reach. `found_at` is when the changes were looked for: what
+  ## is modified after that is for the next build to find.
+  ##
+  ## Whatever goes wrong is in the result.
+  var
+    all_changes = changes
+    producing = false
+  try:
+    state.start()
+    state.continue_previous_build()
+    all_changes = state.with_unfinished(changes)
 
-  state.changed_sources = decision.sources
-  state.removed_sources = decision.removed_sources
-  state.changed_content = decision.content & decision.removed_content
-  if decision.removed_sources.len > 0:
-    notice "Removed template(s): ", decision.removed_sources.join( ", " )
-  state.build( init_source_files( state.config ))
+    var decision = BuildDecision(full: true)
+    if not changes.full:
+      if state.unfinished.everything:
+        decision.reason = "the previous build failed"
+      elif not state.has_previous_build and not state.trust_output:
+        # Nothing tells what the output directory holds, so there is nothing
+        # to narrow against.
+        decision.reason = "no previous build to continue from"
+      if decision.reason != "":
+        notice "Building everything: ", decision.reason, "."
+      else:
+        decision = classify(state.config, all_changes)
+        if decision.full: notice "Rebuilding everything: ", decision.reason
+    state.render_filter.all = decision.full
+    result.full_reason = decision.reason
+
+    if not decision.full and decision.sources.len == 0 and
+       decision.content.len == 0 and decision.removed_sources.len == 0 and
+       decision.removed_content.len == 0:
+      notice "No changes detected, nothing to build."
+    else:
+      producing = true
+      # Not from the decision, which stops at the first change that calls for
+      # a full build. That one must not have the removed content either.
+      for path in all_changes.removed:
+        state.unload(path)
+      state.changed_sources = decision.sources
+      state.removed_sources = decision.removed_sources
+      state.changed_content = decision.content & decision.removed_content
+      if decision.removed_sources.len > 0:
+        notice "Removed template(s): ", decision.removed_sources.join( ", " )
+      state.produce()
+    state.save_context_cache(found_at)
+    state.unfinished = Unfinished()
+  except Exception as e:
+    result.message = e.msg
+    if state.failures.len == 0:
+      state.failures.add(BuildFailure(message: e.msg))
+    try:
+      if e of Defect:
+        # A bug in acc, which may have left the context in any condition.
+        error "Internal error: ", e.msg, "\n", e.getStackTrace
+        state.forget()
+        state.render_filter.all = true
+      if producing:
+        state.keep_unfinished(all_changes)
+      else:
+        state.unfinished.changes = all_changes.changed & all_changes.removed
+    except CatchableError as again:
+      debug "Cannot tell what is left to build: ", again.msg
+      state.has_previous_build = false
+      state.unfinished = Unfinished(everything: true)
+
+  result.written = state.rendered_outputs
+  result.removed = state.removed_outputs
+  result.failures = state.failures
+  result.full = state.render_filter.all
+  if result.full and not changes.full and result.full_reason == "":
+    result.full_reason = "no previous build to continue from"
+
+proc run*(state: State, workflow_name: string): BuildResult =
+  ## Run one workflow on its own. It writes output without saving the cache,
+  ## which then no longer describes the output directory.
+  try:
+    state.start()
+    let workflow = findWorkflow(state.config, workflow_name)
+    state.build_id = ""
+    state.config.remove_build_id()
+    state.has_previous_build = false
+    state.looked_for_previous = true
+    runWorkflow(state, workflow)
+  except Exception as e:
+    result.message = e.msg
+    if state.failures.len == 0:
+      state.failures.add(BuildFailure(message: e.msg))
+  result.written = state.rendered_outputs
+  result.removed = state.removed_outputs
+  result.failures = state.failures

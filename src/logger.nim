@@ -94,3 +94,17 @@ proc set_log_handler*(handler: LogHandler, level = lvlInfo) =
   log_handler = handler
   if handler != nil: log_level = level
   elif not to_terminal: log_level = lvlNone
+
+template with_log_handler*(handler: LogHandler, level: LogLevel, body: untyped) =
+  ## `set_log_handler` for as long as `body` takes. With no handler the log is
+  ## left as it is.
+  let
+    outer_handler = log_handler
+    outer_level = log_level
+  if handler != nil: set_log_handler(handler, level)
+  try:
+    body
+  finally:
+    if handler != nil:
+      log_handler = outer_handler
+      log_level = outer_level

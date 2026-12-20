@@ -64,18 +64,26 @@ proc build_id_problem*(cfg: Config): string =
   else:
     ""
 
+proc work_id*(cfg: Config): string =
+  if cfg.keeps_build_id: read_id(cfg.work_id_file) else: ""
+
+proc has_build_id*(cfg: Config, id: string): bool =
+  ## Whether both files hold `id`, or are gone when that is empty.
+  not cfg.keeps_build_id or
+    (read_id(cfg.work_id_file) == id and read_id(cfg.output_id_file) == id)
+
 proc remove_build_id*(cfg: Config) =
   if cfg.keeps_build_id:
     removeFile(cfg.output_id_file)
     removeFile(cfg.work_id_file)
 
-proc renew_build_id*(cfg: Config) =
+proc renew_build_id*(cfg: Config): string =
   if not cfg.keeps_build_id:
     return
   # Never written through: a copied output directory may have come with a
   # hardlink to the original's id.
   cfg.remove_build_id()
-  let id = urandom(16).mapIt(it.toHex).join.toLowerAscii
+  result = urandom(16).mapIt(it.toHex).join.toLowerAscii
   createDir(cfg.directories.work)
-  writeFile(cfg.work_id_file, id)
-  writeFile(cfg.output_id_file, id)
+  writeFile(cfg.work_id_file, result)
+  writeFile(cfg.output_id_file, result)

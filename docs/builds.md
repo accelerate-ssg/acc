@@ -33,7 +33,9 @@ It watches `src` and `content`. Saving several files at once gives one
 rebuild. A change to `acc.yaml` is not picked up; restart `acc dev` for that.
 
 If a build fails, the server keeps serving what was last built and tries
-again on the next change.
+again on the next change. That build also does what the failed one left
+undone. After a first build that failed, everything is built each time until
+one succeeds.
 
 `/about:context` returns the whole build context as JSON, which shows what
 the content files loaded as and the paths templates and routing can use:
@@ -175,7 +177,9 @@ missing, it says why and builds everything, whatever `--using` asks for:
 Both files are deleted when a build starts. The next build is therefore a
 full one after a build that failed or was interrupted, after
 `--no-cache`, and after `acc run`. The rebuilds of a running `acc dev`
-continue from memory instead. Like any build without the cache, that full
+continue from memory instead, also after one that failed. They look at the
+ids too: when `acc build` has built the same directories meanwhile, `acc dev`
+continues from that, and after `acc run` or `acc clean` it builds everything. Like any build without the cache, that full
 build deletes no stale pages or assets.
 
 `--using=git` also builds everything when there is no cache yet. With

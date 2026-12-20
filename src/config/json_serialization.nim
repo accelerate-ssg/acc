@@ -41,12 +41,9 @@ proc `%`*(w: Workflow): JsonNode =
 proc `%`*(c: Config): JsonNode =
   result = %* {
     "manifest_version": c.manifestVersion,
-    "action": $c.action,
-    "log_level": $c.logLevel,
     "output": $c.outputMode,
     "directories": %c.directories,
   }
-  if c.runWorkflow != "": result["run_workflow"] = %c.runWorkflow
   if c.workflows.len > 0:
     result["workflows"] = newJArray()
     for w in c.workflows: result["workflows"].add(%w)

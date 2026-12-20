@@ -32,11 +32,13 @@ import arena_context_store
 import action/internal_functions/step_helpers
 import plugins/git_filter
 
-proc compute_stale(state: State) =
+proc compute_stale*(state: State) =
   ## The invalidation half, once per build.
   if state.render_filter_ready:
     return
   state.render_filter_ready = true
+  state.render_filter.pages.incl(state.unfinished.pages)
+  state.render_filter.modules_all.incl(state.unfinished.modules)
 
   if state.changed_content.len > 0 and not state.has_previous_build:
     notice "No previous build to narrow against; rendering everything."

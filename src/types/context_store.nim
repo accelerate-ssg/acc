@@ -366,7 +366,7 @@ proc saveCache*(ctx: ContextStore, path: string, stamp: Time) =
   ## with the build stamp that mtime-based change detection compares
   ## against.
   createDir(path.parentDir)
-  let s = newFileStream(path, fmWrite)
+  let s = openFileStream(path, fmWrite)
   defer: s.close()
   s.write(ContextCacheMagic)
   s.write(ContextCacheVersion)

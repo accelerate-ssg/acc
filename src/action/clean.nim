@@ -1,13 +1,13 @@
 import os
 
-import global_state
 import logger
 import build_id
+import config
 
-proc clean*( state: State ) =
-  let work_dir = state.config.directories.work
-  let build_dir = state.config.directories.build
-  let dest_dir = state.config.directories.destination
+proc clean*( config: Config ) =
+  let work_dir = config.directories.work
+  let build_dir = config.directories.build
+  let dest_dir = config.directories.destination
 
   if work_dir != "":
     work_dir.removeDir
@@ -21,4 +21,4 @@ proc clean*( state: State ) =
     dest_dir.removeDir
     notice "Removed destination directory: ", dest_dir
 
-  state.config.remove_build_id
+  config.remove_build_id

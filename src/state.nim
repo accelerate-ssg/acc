@@ -1,4 +1,4 @@
-import std/[envvars, json, os, sets, strtabs, strutils]
+import std/[envvars, json, options, os, sets, strtabs, strutils, times]
 
 import config
 import run_command
@@ -30,6 +30,15 @@ type
       ## reads the whole context (mustache) stays correct under a
       ## selective build.
 
+  Unfinished* = object
+    ## What a failed build has left for the next one to do.
+    everything*: bool
+    changes*: seq[string]
+      ## Files that were changed or removed, absolute.
+    pages*: HashSet[string]
+    modules*: HashSet[string]
+      ## As in the render filter.
+
   State* = ref object
     context*: ContextStore
     config*: Config
@@ -51,13 +60,24 @@ type
     ## retired by route-set diffing; pages that depended on them as files
     ## (git_object_id) render again.
     removed_sources*: seq[string]
-    ## Whether a previous build's records exist to narrow against — from a
-    ## loaded cache or an earlier build in this process.
+    ## Whether the output directory holds everything the context describes,
+    ## less what is unfinished, so that there is something to narrow against:
+    ## a full build has succeeded, here or before the loaded cache was saved.
     has_previous_build*: bool
-    ## Whether the output directory holds everything the context describes:
-    ## a full build has succeeded, here or before the loaded cache was saved,
-    ## and no build has failed since.
-    output_complete*: bool
+    unfinished*: Unfinished
+    ## Narrow also without a previous build, on the caller's word that all
+    ## but the changes is in the output directory.
+    trust_output*: bool
+
+    # ── The cache, see action/build.nim ──
+    looked_for_previous*: bool
+    ## The id on disk when this site last saved its cache or loaded it, and
+    ## empty from when a build starts.
+    build_id*: string
+    ## When the changes of the build in the cache were looked for.
+    previous_stamp*: Option[Time]
+    ## Why there is a cache that was not used.
+    cache_problem*: string
     ## Computed lazily at the first engine step; see render_filter.nim.
     render_filter*: RenderFilter
     render_filter_ready*: bool
@@ -81,6 +101,8 @@ type
     ## own environment. Nil until the first one. Conditions read it and
     ## commands are started with it.
     env*: StringTableRef
+    ## What every build starts with in it.
+    base_env*: seq[(string, string)]
     ## Where commands and scripts run, and what a path relative to neither
     ## the site nor one of its directories is relative to. The process's own
     ## directory when empty.

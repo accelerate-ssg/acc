@@ -1,7 +1,6 @@
 import os
 
 import logger
-import global_state
 
 const
   # The directories config_template declares, beside it so the two cannot
@@ -61,8 +60,7 @@ proc is_empty( path: string ): bool =
     result = false
     break
 
-proc init*( state: State ) =
-  let root = state.config.directories.root
+proc init*( root: string ) =
   info "Initializing new project in ", root
 
   # Initializing a directory that does not exist yet is fine — create it
@@ -71,22 +69,8 @@ proc init*( state: State ) =
     root.create_dir
 
   if root == "" or root.is_empty:
-    # Defaults, not state.config.directories: `acc init` runs before any
-    # config is read, so every field there is empty and all six guards used
-    # to skip — the scaffold wrote acc.yaml and created none of the
-    # directories it declares. A field is still honoured when something has
-    # set it, so a future caller that does load a config keeps control.
-    let dirs = state.config.directories
-    proc dir(configured, fallback: string): string =
-      if configured != "": configured else: fallback
-    for relative in [
-      dir(dirs.src, scaffold_src),
-      dir(dirs.destination, scaffold_destination),
-      dir(dirs.content, scaffold_content),
-      dir(dirs.work, scaffold_work),
-      dir(dirs.scripts, scaffold_scripts),
-      dir(dirs.build, scaffold_build)
-    ]:
+    for relative in [scaffold_src, scaffold_destination, scaffold_content,
+                     scaffold_work, scaffold_scripts, scaffold_build]:
       (root / relative).createDir
 
     let config_path = root / "acc.yaml"
