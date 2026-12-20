@@ -78,7 +78,8 @@ directory. Two open sites must not share a destination or a work directory.
 
 **Environment variables.** A workflow's [`env`](configuration.md#environment-variables)
 is kept with its site. The site's conditions see it, as do the commands it
-starts, those in a script included, and no other site does. The environment of
+starts, those in a script included, and no other site does. Every build starts
+without the variables of the one before it. The environment of
 the process is read but never changed, because a C library in another thread may
 be reading it (*in place*). One effect is that a variable acc itself would react
 to, like `TZ` for dates in a template, has to be set by the host. The `acc`
@@ -87,7 +88,10 @@ command still sets the variables in its own process, as it always has.
 **Working directory.** It belongs to the process, so the library does not change
 it. Commands and scripts run in `working_directory`, by default the site's root.
 The `acc` command passes the directory it was started from, which is what it
-does today.
+does today. Nim's `startProcess` cannot be given the directory, since on some
+platforms it changes that of the whole process for a moment. The command is
+started through the shell with a `cd` in front instead, and `readFile` and
+`writeFile` in a script resolve their paths themselves.
 
 **Commands.** A `command` step and a script's `exec` are processes started by the
 host. Their output goes to the log, one entry per line, and not to the host's
@@ -115,16 +119,19 @@ Without an `@markdown` step the same test, with `@yaml`, `@liquid`, `@mustache`,
 `@postprocess`, scripts and commands, gives no reports. That is not a supported
 way to run it either: the log handler is shared too.
 
-**A site stays on the thread that opened it.** Nim's ORC keeps its list of
+**A site stays on the thread that opened it.** This follows from how the memory
+management works and has not been provoked in a test. Nim's ORC keeps its list of
 possible cycles per thread, so an object that is handed over can be collected by
 the thread that gave it away. A lock around the builds does not help against
 that, for a site or for the markdown package's object.
 
 To build in parallel, run one process per worker.
 
-**Use a thread with at least 2 MB of stack**, which is what Nim's
-`createThread` gives. The JavaScript engine lets a script use 1 MB before it
-calls it endless recursion. Do not build in a callback from a C library: its
+**Mind the stack of the thread.** The JavaScript engine lets a script use 1 MB
+before it calls it endless recursion. On macOS that ends as an error on a thread
+from Nim's `createThread`, which has 2 MB. Other platforms have not been tried,
+and on Windows `acc` gives its main thread 8 MB because 2 was too little.
+Do not build in a callback from a C library: its
 threads often have 512 kB or less.
 
 ## Compiling a host
