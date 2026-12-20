@@ -5,7 +5,7 @@
 ## active consumer. Whoever runs the script decides who that is, so there
 ## is no tracking here to forget.
 
-import std/json
+import std/[json, sets]
 
 import ./types
 import ../types/context_store
@@ -25,13 +25,20 @@ proc value_of(arena: Arena, id: NodeId): StateValue =
 proc new_state_host*(ctx: ContextStore, writable = false): StateHost =
   new result
   result.root = proc (): StateNode = ctx.root.uint32
+  # A key that only scripts write is not there until one has, as in a build
+  # that loads everything.
+  proc is_hidden(node: StateNode, key: string): bool =
+    ctx.hidden.len > 0 and NodeId(node) == ctx.root and key in ctx.hidden
   result.get = proc (node: StateNode, key: string): StateValue =
+    if is_hidden(node, key): return StateValue(kind: skMissing)
     ctx.arena.value_of(ctx.arena.objGet(NodeId(node), key))
   result.at = proc (node: StateNode, index: int): StateValue =
     ctx.arena.value_of(ctx.arena.arrGetOrMiss(NodeId(node), index))
   result.len = proc (node: StateNode): int =
-    ctx.arena.len(NodeId(node))
+    result = ctx.arena.len(NodeId(node))
+    if NodeId(node) == ctx.root: result -= ctx.hidden.len
   result.keys = proc (node: StateNode): seq[string] =
-    for key in ctx.arena.objKeys(NodeId(node)): result.add key
+    for key in ctx.arena.objKeys(NodeId(node)):
+      if not is_hidden(node, key): result.add key
   if writable:
     result.write = proc (changes: JsonNode) = ctx.applyScriptChanges(changes)

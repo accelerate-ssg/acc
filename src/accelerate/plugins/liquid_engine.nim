@@ -55,7 +55,6 @@ proc run(step: Step, state: State) =
   let
     stepGlob = step.glob()
     src_dir = state.config.directories.src
-    partials = load_partials(step, state)
 
   # Compile each template once, however many pages it expands to.
   var compiled = initTable[string, CompiledTemplate]()
@@ -67,12 +66,20 @@ proc run(step: Step, state: State) =
 
   state.ensure_render_filter(step)
 
+  # Read when the first page needs them.
+  var
+    partials: Table[string, string]
+    has_partials = false
+
   for render_item in state.render_state:
-    if render_item.source_path.matches(stepGlob) and
-       state.should_render(render_item, step.module):
+    if state.should_render(render_item, step.module) and
+       render_item.source_path.matches(stepGlob):
       # One consumer per page: the template reads the context lazily
       # through the arena, so this page's recorded reads are exactly the
       # data it depends on.
+      if not has_partials:
+        partials = load_partials(step, state)
+        has_partials = true
       discard state.context.track("@page " & render_item.output_path)
       try:
         if render_item.source_path notin compiled:

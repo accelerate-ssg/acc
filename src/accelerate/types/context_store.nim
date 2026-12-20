@@ -19,7 +19,7 @@
 ## Reads mirror the State-level `{}`: plain keys only, any miss or null
 ## yields JNull. Reads return materialized copies, never live views.
 
-import std/[json, strutils, tables, streams, times, os, options]
+import std/[algorithm, json, sequtils, sets, strutils, tables, streams, times, os, options]
 import regex
 
 import ../logger
@@ -57,6 +57,15 @@ type
     ## other, which is what lets a changed file invalidate the page.
     files*: NodeId
     git*: GitLookup
+    ## The top-level keys that the `script:` steps of the last build wrote.
+    script_keys*: seq[string]
+    ## While a build that loads only changed content has not come to its pages:
+    ## what was at the keys it loads and its scripts write. See `set_aside`.
+    sets_aside*: bool
+    aside: OrderedTable[seq[string], NodeId]
+    ## Top-level keys that only the scripts of the last build wrote, which those
+    ## of this one are not to find.
+    hidden*: HashSet[string]
 
 let path_regex = re2"^(.+)\[(\d*)\]$"
 
@@ -327,6 +336,48 @@ proc mergePath*(ctx: ContextStore, keys: openArray[string], value: JsonNode) =
   if existing == InvalidNodeId or not ctx.mergeNode(existing, value, strict_keys = true):
     ctx.bindPath(keys, ctx.arena.fromJson(value))
 
+proc is_aside*(ctx: ContextStore, keys: openArray[string]): bool =
+  ## Whether this key, or one that it is inside, is set aside.
+  for path in ctx.aside.keys:
+    if path.len <= keys.len and path == keys[0 ..< path.len]: return true
+
+proc set_aside*(ctx: ContextStore, keys: seq[string], replacement: NodeId) =
+  ## Bind something else at a key until `put_back`, which tells what differs in
+  ## the end. Nothing of what happens there until then is a change to the pages
+  ## that read the key: they know the nodes that are set aside. Only a top-level
+  ## key may be one that does not exist.
+  if ctx.is_aside(keys): return
+  ctx.untracked:
+    let parent = ctx.lookupPath(keys[0 ..< keys.len - 1])
+    ctx.aside[keys] = ctx.arena.objGet(parent, keys[^1])
+    ctx.arena.objSet(parent, keys[^1], replacement)
+  if keys.len == 1: ctx.hidden.excl(keys[0])
+
+proc put_back*(ctx: ContextStore) =
+  ## Bring the nodes that were set aside up to date and bind them again. To be
+  ## called under a consumer, whose writes are then the real differences.
+  ##
+  ## The last one first: it can have an earlier one inside it.
+  for keys in toSeq(ctx.aside.keys).reversed:
+    let before = ctx.aside[keys]
+    var
+      now, parent: NodeId
+      value: JsonNode
+    ctx.untracked:
+      now = ctx.lookupPath(keys)
+      if now != InvalidNodeId:
+        parent = ctx.lookupPath(keys[0 ..< keys.len - 1])
+        if before != InvalidNodeId:
+          value = ctx.arena.toJson(now)
+          ctx.arena.objSet(parent, keys[^1], before)
+    if now == InvalidNodeId: continue  # A script has replaced what it was in.
+    if before == InvalidNodeId: ctx.arena.objSet(parent, keys[^1], now)
+    else: ctx.mergePath(keys, value)
+  for key in ctx.hidden: ctx.unbindPath([key])
+  ctx.aside.clear()
+  ctx.hidden.clear()
+  ctx.sets_aside = false
+
 proc applyScriptChanges*(ctx: ContextStore, j: JsonNode) =
   ## Merge mutations a script made to a materialized snapshot back into
   ## the store. Values are updated in place where the shape allows, so
@@ -335,10 +386,24 @@ proc applyScriptChanges*(ctx: ContextStore, j: JsonNode) =
   ## how re-loading a shrunken content file has always behaved.
   if j == nil or j.kind != JObject:
     return
-  for key, val in j:
-    let child = ctx.arena.objGet(ctx.root, key)
-    if child == InvalidNodeId or not ctx.mergeNode(child, val, strict_keys = false):
-      ctx.arena.objSet(ctx.root, key, ctx.arena.fromJson(val))
+  proc apply() =
+    for key, val in j:
+      let child = ctx.arena.objGet(ctx.root, key)
+      if child == InvalidNodeId or not ctx.mergeNode(child, val, strict_keys = false):
+        ctx.arena.objSet(ctx.root, key, ctx.arena.fromJson(val))
+  for key in j.keys:
+    if key notin ctx.script_keys: ctx.script_keys.add(key)
+  if not ctx.sets_aside:
+    apply()
+    return
+  ctx.untracked:
+    for key, val in j:
+      if ctx.is_aside([key]): continue
+      let there = ctx.arena.objGet(ctx.root, key)
+      ctx.set_aside(@[key], ctx.arena.fromJson(
+        if there == InvalidNodeId or key in ctx.hidden: val
+        else: ctx.arena.toJson(there)))
+    apply()
 
 proc `$`*(ctx: ContextStore): string =
   $ctx.toJson
@@ -346,7 +411,7 @@ proc `$`*(ctx: ContextStore): string =
 # ─── Cache ───────────────────────────────────────────────────────────
 
 const ContextCacheMagic = 0x41434343'u32  # "ACCC"
-const ContextCacheVersion = 3'u32
+const ContextCacheVersion = 4'u32
 
 proc writeStr(s: Stream, v: string) =
   s.write(uint32(v.len))
@@ -380,6 +445,9 @@ proc saveCache*(ctx: ContextStore, path: string, stamp: Time) =
     s.writeStr(source)
     s.writeStr(output)
   s.write(uint32(ctx.files))
+  s.write(uint32(ctx.script_keys.len))
+  for key in ctx.script_keys:
+    s.writeStr(key)
   ctx.arena.saveArena(s)
 
 proc loadCache*(path: string): Option[tuple[store: ContextStore, stamp: Time]] =
@@ -408,9 +476,13 @@ proc loadCache*(path: string): Option[tuple[store: ContextStore, stamp: Time]] =
       let output = s.readStr()
       outputs.add((source, output))
     let files = NodeId(s.readUint32())
+    var script_keys: seq[string] = @[]
+    for i in 0 ..< int(s.readUint32()):
+      script_keys.add(s.readStr())
     let store = ContextStore(arena: loadArena(s), root: root,
                              previous_outputs: outputs,
-                             files: files)
+                             files: files,
+                             script_keys: script_keys)
     for name in names:
       discard store.consumer(name)
     result = some((store, stamp))

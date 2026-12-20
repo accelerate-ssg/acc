@@ -68,6 +68,8 @@ type
     replacement: JSValue ## what a script assigned to `context` itself
     changed_keys: HashSet[string] ## of the root
     commands: CommandSetup ## for what a script runs, reads and writes
+    changes_files*: bool
+      ## A script has written a file or run a command, which can do that.
     exact: Table[(StateNode, string), JsonNode]
       ## Numbers JavaScript cannot tell from others, to be written unchanged.
 
@@ -1086,6 +1088,7 @@ proc write_file(ctx: ptr JSContext, this: JSValue, argc: cint,
       not ctx.string_argument(argv[1], "the content", content):
     return JS_EXCEPTION
   guarded(ctx):
+    ctx.engine_of.changes_files = true
     let path = ctx.engine_of.commands.resolve(path)
     let dir = path.parentDir
     if dir != "":
@@ -1098,8 +1101,9 @@ proc exec(ctx: ptr JSContext, this: JSValue, argc: cint,
   var command: string
   if not ctx.string_argument(argv[0], "the command", command):
     return JS_EXCEPTION
-  guarded(ctx): JS_NewInt32(ctx,
-    run_command(command, ctx.engine_of.commands).int32)
+  guarded(ctx):
+    ctx.engine_of.changes_files = true
+    JS_NewInt32(ctx, run_command(command, ctx.engine_of.commands).int32)
 
 proc exec_output(ctx: ptr JSContext, this: JSValue, argc: cint,
                  argv: JSArguments): JSValue {.cdecl, raises: [].} =
@@ -1107,6 +1111,7 @@ proc exec_output(ctx: ptr JSContext, this: JSValue, argc: cint,
   if not ctx.string_argument(argv[0], "the command", command):
     return JS_EXCEPTION
   guarded(ctx):
+    ctx.engine_of.changes_files = true
     let (output, exit_code) = command_output(command, ctx.engine_of.commands)
     let answer = JS_NewObject(ctx)
     discard JS_SetPropertyStr(ctx, answer, "output", ctx.new_string(output))

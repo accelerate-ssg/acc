@@ -46,3 +46,25 @@ proc applyEngineGlobs*(cfg: var Config) =
       if step.extraConfig == nil:
         step.extraConfig = newJObject()
       step.extraConfig["glob"] = %pattern
+
+proc works_on_pages*(step: Step): bool =
+  ## Whether the step renders pages or processes them.
+  step.module != "" and (step.module.hasEngine or
+    step.module.strip.strip(trailing = false, chars = {'@'}) == "postprocess")
+
+proc works_on_pages*(workflow: Workflow): bool =
+  for step in workflow.steps:
+    if step.works_on_pages: return true
+
+proc built_workflows*(config: Config): seq[Workflow] =
+  ## The workflows with steps that a build runs, in order: those of the one
+  ## named "build", or all. Whether the condition of each is met is not known.
+  proc add_steps(workflow: Workflow, found: var seq[Workflow]) =
+    if workflow.isComposition:
+      for name in workflow.workflows: config.findWorkflow(name).add_steps(found)
+    else: found.add(workflow)
+  for workflow in config.workflows:
+    if workflow.name == "build":
+      workflow.add_steps(result)
+      return
+  for workflow in config.workflows: workflow.add_steps(result)

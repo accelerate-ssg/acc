@@ -1,0 +1,383 @@
+## A build that continues from an earlier one loads only the content that
+## changed. Whatever the changes are, the pages have to be those that a full
+## build of the same files gives.
+
+import std/[algorithm, importutils, os, random, sequtils, sets, strutils, tables, tempfiles, times, unittest]
+
+import accelerate
+import accelerate/state as state_module
+
+privateAccess(Site)
+
+const config_source = """
+manifest_version: v1
+directories: {src: src, content: content, destination: public, work: work, scripts: scripts}
+workflows:
+  - name: build
+    workflows: [load, render]
+  - name: load
+    steps:
+      - {module: '@copy', glob: '**/*.css'}
+$1      - {module: '@yaml', glob: '**/*.{yaml,json}'}
+      - {module: '@markdown'}
+$2  - name: render
+    steps:
+      - {module: '@liquid', glob: '**/*.liquid'}
+      - {module: '@mustache', glob: '**/*.mustache'}
+"""
+
+proc write(path, content: string) =
+  createDir(path.parentDir)
+  writeFile(path, content)
+
+proc output_of(root: string): Table[string, string] =
+  for file in walkDirRec(root / "public", relative = true):
+    result[file] = readFile(root / "public" / file)
+
+suite "Loading only changed content":
+  setup:
+    let root = createTempDir("acc_cached_content", "").expandFilename
+    proc content(name, text: string) = write(root / "content" / name, text)
+    proc page(name: string): string = readFile(root / "public" / name)
+    proc configure(before = "", after = "") = write(root / "acc.yaml", config_source % [before, after])
+    proc open(): Site = open_site(root)
+    proc build(site: Site, changed: openArray[string], removed: openArray[string] = []): int {.discardable.} =
+      ## How many content files it loaded.
+      let built = accelerate.build(site, changed, removed)
+      checkpoint built.message
+      check not built.failed
+      check not built.full
+      site.state.loaded_keys.len
+    proc check_like_full() =
+      ## Compare with a site that has only ever seen the files as they are now.
+      let fresh = createTempDir("acc_cached_fresh", "").expandFilename
+      defer: removeDir(fresh)
+      for part in ["content", "src", "scripts"]:
+        if dirExists(root / part): copyDir(root / part, fresh / part)
+      copyFile(root / "acc.yaml", fresh / "acc.yaml")
+      let built = open_site(fresh).build()
+      check not built.failed
+      check output_of(root) == output_of(fresh)
+    configure()
+    content("site.yaml", "name: first\nintro-markdown:\n  text: '*one*'\n")
+    content("other.yaml", "name: other\nbody-markdown:\n  text: '**two**'\n")
+    write(root / "src/index.liquid", "{{ site.name }} {{ site.intro-markdown.text }}")
+    write(root / "src/about.liquid", "{{ other.name }} {{ other.body-markdown.text }}")
+    # The cache knows its time in whole seconds, and loads what may be newer.
+    for name in ["site.yaml", "other.yaml"]:
+      setLastModificationTime(root / "content" / name, getTime() - 10.seconds)
+
+  teardown:
+    removeDir(root)
+
+  test "only the changed file is loaded, in the same process and from the cache":
+    let site = open()
+    check not site.build().failed
+    content("site.yaml", "name: second\nintro-markdown:\n  text: '*three*'\n")
+    check site.build(["content/site.yaml"]) == 1
+    check "second" in page("index.html") and "<em>three</em>" in page("index.html")
+    check_like_full()
+    content("site.yaml", "name: third\nintro-markdown:\n  text: '*four*'\n")
+    check open().build(["content/site.yaml"]) == 1
+    check "<em>four</em>" in page("index.html")
+    check_like_full()
+
+  test "nothing is loaded when only a template changed, and nothing converted twice":
+    let site = open()
+    check not site.build().failed
+    let nodes = site.state.context.arena.nodes.len
+    for i in 1 .. 3:
+      write(root / "src/about.liquid", $i & "{{ other.body-markdown.text }}")
+      check site.build(["src/about.liquid"]) == 0
+      check_like_full()
+    check site.state.context.arena.nodes.len == nodes
+
+  test "a build that affects no page leaves the next one able to tell":
+    write(root / "src/main.css", "a {}")
+    write(root / "src/whole.mustache", "{{other.name}} {{{other.body-markdown.text}}}")
+    var site = open()
+    check not site.build().failed
+    for reopen in [false, true]:
+      if reopen: site = open()
+      for i in 1 .. 2:
+        write(root / "src/main.css", "a { order: " & $i & $reopen & " }")
+        check site.build(["src/main.css"]) == 0
+        check site.state.written_outputs.toSeq == @["main.css"]
+        check_like_full()
+      content("other.yaml", "name: after" & $reopen & "\nbody-markdown:\n  text: '*z*'\n")
+      setLastModificationTime(root / "content/other.yaml", getTime() - 10.seconds)
+      check site.build(["content/other.yaml"]) == 1
+      check "after" & $reopen in page("whole.html")
+      check_like_full()
+      write(root / "src/new.liquid", "{{ other.name }}")
+      site.build(["src/new.liquid"])
+      check_like_full()
+      removeFile(root / "src/new.liquid")
+      site.build([], ["src/new.liquid"])
+      check_like_full()
+
+  test "a full build keeps nothing that earlier ones replaced":
+    let site = open()
+    check not site.build().failed
+    let size = site.state.context.arena.strings.len
+    for i in 1 .. 3: check not site.build().failed
+    check site.state.context.arena.strings.len == size
+    check not open().build().failed
+    check_like_full()
+
+  test "files that share a key are loaded together":
+    content("shop.yaml", "name: shop\n")
+    content("shop/list.yaml", "title: list\nnote-markdown:\n  text: '*x*'\n")
+    write(root / "src/shop.liquid", "{{ shop.name }} {{ shop.list.title }} {{ shop.list.note-markdown.text }}")
+    let site = open()
+    check not site.build().failed
+    check_like_full()
+    content("shop.yaml", "name: renamed\n")
+    check site.build(["content/shop.yaml"]) == 2
+    check_like_full()
+    content("shop/list.yaml", "title: other\nnote-markdown:\n  text: '*y*'\n")
+    check site.build(["content/shop/list.yaml"]) == 2
+    check_like_full()
+    removeFile(root / "content/shop.yaml")
+    site.build([], ["content/shop.yaml"])
+    check_like_full()
+
+  test "a change that was not reported is found by its time":
+    let site = open()
+    check not site.build().failed
+    content("site.yaml", "name: unreported\nintro-markdown:\n  text: '*u*'\n")
+    content("other.yaml", "name: reported\n")
+    check site.build(["content/other.yaml"]) == 2
+    check_like_full()
+
+  proc rendered(site: Site): seq[string] = site.state.written_outputs.toSeq.sorted
+
+  test "a script runs again, with the content that it changed loaded again":
+    configure(after = "      - {script: count.js}\n")
+    write(root / "scripts/count.js", "context.site.name = context.site.name + '!'")
+    write(root / "src/main.css", "a {}")
+    content("third.yaml", "name: third\n")
+    setLastModificationTime(root / "content/third.yaml", getTime() - 10.seconds)
+    var site = open()
+    check not site.build().failed
+    for reopen in [false, true, false]:
+      if reopen: site = open()
+      content("other.yaml", "name: changed" & $reopen & "\n")
+      setLastModificationTime(root / "content/other.yaml", getTime() - 10.seconds)
+      check site.build(["content/other.yaml"]) == 2     # and site.yaml, not third.yaml
+      check page("index.html").startsWith("first! ")
+      check site.rendered == @["about.html"]
+      check_like_full()
+      write(root / "src/main.css", "a { order: " & $reopen & " }")
+      check site.build(["src/main.css"]) == 1
+      check site.rendered == @["main.css"]
+      check_like_full()
+    content("site.yaml", "name: second\n")
+    site.build(["content/site.yaml"])
+    check page("index.html").startsWith("second! ")
+    check site.rendered == @["index.html"]
+    check_like_full()
+
+  test "a page that shows what a script made follows it":
+    configure(after = "      - {script: feed.js}\n      - {script: total.js}\n")
+    write(root / "scripts/feed.js", "context.feed = context.posts.map((p) => p.title)")
+    write(root / "scripts/total.js", "context.total = { posts: context.feed.length }")
+    write(root / "src/feed.liquid", "{{ feed | join: ',' }}")
+    write(root / "src/total.liquid", "{{ total.posts }}")
+    content("posts.yaml", "- {title: one, body: a}\n- {title: two, body: b}\n")
+    setLastModificationTime(root / "content/posts.yaml", getTime() - 10.seconds)
+    let site = open()
+    check not site.build().failed
+    content("posts.yaml", "- {title: one, body: new}\n- {title: two, body: b}\n")
+    site.build(["content/posts.yaml"])
+    check site.rendered.len == 0
+    content("posts.yaml", "- {title: edited, body: new}\n- {title: two, body: b}\n")
+    site.build(["content/posts.yaml"])
+    check site.rendered == @["feed.html"]
+    check page("feed.html") == "edited,two"
+    check_like_full()
+    content("posts.yaml", "- {title: edited}\n- {title: two}\n- {title: three}\n")
+    site.build(["content/posts.yaml"])
+    check site.rendered == @["feed.html", "total.html"]
+    check_like_full()
+
+  test "the time, written by a script, reaches the pages that show it":
+    configure(after = "      - {script: time.js}\n")
+    write(root / "scripts/time.js", "context.built = { ms: Date.now(), by: 'acc' }")
+    write(root / "src/time.liquid", "{{ built.ms }}")
+    write(root / "src/by.liquid", "{{ built.by }}")
+    write(root / "src/main.css", "a {}")
+    let site = open()
+    check not site.build().failed
+    let before = page("time.html")
+    sleep(5)
+    write(root / "src/main.css", "b {}")
+    check site.build(["src/main.css"]) == 0
+    check page("time.html") != before
+    check site.rendered == @["main.css", "time.html"]
+
+  test "a script does not find what it made in the build before":
+    configure(after = "      - {script: add.js}\n")
+    write(root / "scripts/add.js", """
+      context.list ??= [];
+      context.list.push(context.other.name, Object.keys(context).sort().join());""")
+    write(root / "src/list.liquid", "{{ list | join: ' ' }}")
+    let site = open()
+    check not site.build().failed
+    for i in 1 .. 2:
+      content("other.yaml", "name: other" & $i & "\n")
+      site.build(["content/other.yaml"])
+      check_like_full()
+
+  test "what a script no longer writes is gone":
+    configure(after = "      - {script: maybe.js}\n")
+    write(root / "scripts/maybe.js", "if (context.other.name == 'other') { context.extra = 'x'; context.site.more = 'y' }")
+    write(root / "src/extra.liquid", "[{{ extra }}{{ site.more }}]")
+    let site = open()
+    check not site.build().failed
+    check page("extra.html") == "[xy]"
+    for name in ["none", "other"]:
+      content("other.yaml", "name: " & name & "\n")
+      site.build(["content/other.yaml"])
+      check_like_full()
+
+  test "a route over what a script made follows it":
+    configure(after = "      - {script: tags.js}\n")
+    write(root / "scripts/tags.js", "context.tags = context.other.name.split(' ').map((slug) => ({ slug }))")
+    write(root / "src/tags/{tags[slug]}.liquid", "{{ item.slug }}")
+    write(root / "src/main.css", "a {}")
+    content("other.yaml", "name: a b\n")
+    setLastModificationTime(root / "content/other.yaml", getTime() - 10.seconds)
+    let site = open()
+    check not site.build().failed
+    for name in ["a b c", "c", "d c"]:
+      content("other.yaml", "name: " & name & "\n")
+      site.build(["content/other.yaml"])
+      check_like_full()
+
+  test "Markdown is converted once, also in what a script changed":
+    configure(after = "      - {script: note.js}\n")
+    write(root / "scripts/note.js", "context.other.seen = context.other['body-markdown'].text")
+    write(root / "src/seen.liquid", "{{ other.seen }}")
+    let site = open()
+    check not site.build().failed
+    for i in 1 .. 2:
+      content("site.yaml", "name: n" & $i & "\nintro-markdown:\n  text: '*" & $i & "*'\n")
+      site.build(["content/site.yaml"])
+      check_like_full()
+
+  test "an edit renders the pages that read it, not those with other Markdown":
+    write(root / "src/posts/{posts[slug]}.liquid", "{{ item.body-markdown.text }}")
+    proc posts(second: string): string =
+      "- slug: a\n  body-markdown:\n    text: '*a*'\n- slug: b\n  body-markdown:\n    text: '*" & second & "*'\n"
+    content("posts.yaml", posts("b"))
+    setLastModificationTime(root / "content/posts.yaml", getTime() - 10.seconds)
+    let site = open()
+    check not site.build().failed
+    content("posts.yaml", posts("new"))
+    site.build(["content/posts.yaml"])
+    check site.rendered == @["posts/b.html"]
+    check_like_full()
+    site.build(["content/posts.yaml"])                  # saved, with no change
+    check site.rendered.len == 0
+    # The same when the content is loaded where the pages are rendered.
+    removeDir(root / "src/posts")
+    write(root / "src/a.liquid", "{{ posts[0].body-markdown.text }}")
+    write(root / "src/b.liquid", "{{ posts[1].body-markdown.text }}")
+    write(root / "acc.yaml", (config_source % ["", ""]).replace("  - name: render\n    steps:\n", "")
+      .replace("[load, render]", "[load]"))
+    let one = open()
+    check not one.build().failed
+    content("posts.yaml", posts("newer"))
+    one.build(["content/posts.yaml"])
+    check one.rendered == @["b.html"]
+
+  test "everything is loaded when a script runs before the Markdown or after a page":
+    write(root / "scripts/count.js", "context.site.name = context.site.name + '!'")
+    content("third.yaml", "name: third\n")
+    setLastModificationTime(root / "content/third.yaml", getTime() - 10.seconds)
+    let usual = config_source % ["", ""]
+    for at in ["      - {module: '@markdown'}\n", "      - {module: '@mustache', glob: '**/*.mustache'}\n"]:
+      write(root / "acc.yaml", usual.replace(at, "      - {script: count.js}\n" & at))
+      let site = open()
+      check not site.build().failed
+      content("other.yaml", "name: changed\n")
+      check site.build(["content/other.yaml"]) == 3
+
+  test "a build after one in which a script failed":
+    configure(after = "      - {script: feed.js}\n      - {script: check.js}\n")
+    write(root / "scripts/feed.js", "context.feed = context.other.name + '!'; context.site.name += '?'")
+    write(root / "scripts/check.js", "if (context.other.name == 'bad') throw Error('no')")
+    write(root / "src/feed.liquid", "{{ feed }} {{ site.name }}")
+    let site = open()
+    check not site.build().failed
+    content("other.yaml", "name: bad\n")
+    check accelerate.build(site, ["content/other.yaml"]).failed
+    content("other.yaml", "name: good\n")
+    site.build(["content/other.yaml"])
+    check page("feed.html") == "good! first?"
+    check_like_full()
+
+  test "everything is loaded after a command, which can have written it":
+    configure(before = "      - {command: \"cp made.txt content/made.yaml\"}\n")
+    write(root / "made.txt", "name: one\n")
+    write(root / "src/made.liquid", "{{ made.name }}")
+    let site = open()
+    check not site.build().failed
+    content("other.yaml", "name: changed\n")
+    check site.build(["content/other.yaml"]) == 3
+
+  test "everything is loaded after a build that failed":
+    let site = open()
+    check not site.build().failed
+    content("site.yaml", "name: [broken\n")
+    check accelerate.build(site, ["content/site.yaml"]).failed
+    content("site.yaml", "name: mended\nintro-markdown:\n  text: '*m*'\n")
+    check site.build(["content/site.yaml"]) == 2
+    check_like_full()
+
+  for scripts in [false, true]:
+    test "random changes give the pages of a full build" & (if scripts: ", with scripts" else: ""):
+      write(root / "src/posts/{posts[slug]}.liquid", "{{ item.title }} {{ item.text-markdown.body }} {{ site.name }}")
+      write(root / "src/list.liquid", "{% for p in posts %}{{ p.title }},{% endfor %}{{ a.n }}{{ a.b.n }}{{ a.b.c.n }}{{ a.b.c.x-markdown.t }}")
+      var random = initRand(20261220)
+      if scripts:
+        configure(after = "      - {script: one.js}\n      - {script: two.js}\n")
+        write(root / "scripts/one.js", """
+          context.titles = context.posts.map((p) => p.title);
+          if (context.a?.n % 2) context.a.n = "odd";
+          if (context.a?.b) context.a.b.extra = context.posts.length;
+          if (context.posts.length > 2) context.many = { first: context.posts[0] };""")
+        write(root / "scripts/two.js", """
+          context.titles.push(context.many?.first.slug ?? "few");
+          context.posts = context.posts.concat({ slug: "last", title: context.titles.length });
+          context.seen = (context.seen ?? 0) + 1;""")
+        write(root / "src/made.liquid", "{{ titles | join: ',' }} {{ many.first.title }} {{ seen }}")
+        write(root / "src/extra.liquid", "{{ a.b.extra }} {{ a.n }}")
+        write(root / "src/whole.mustache", "{{#titles}}{{.}} {{/titles}}{{a.b.c.n}}")
+      proc posts(): string =
+        for i in 0 .. random.rand(4):
+          result.add("- slug: p" & $i & "\n  title: t" & $random.rand(9) &
+            "\n  text-markdown:\n    body: '*" & $random.rand(9) & "*'\n")
+      content("posts.yaml", posts())
+      let names = ["a.yaml", "a/b.yaml", "a/b/c.yaml"]
+      var site = open()
+      check not site.build().failed
+      for round in 1 .. 60:
+        var changed, removed: seq[string]
+        for name in names:
+          if random.rand(2) == 0:
+            let path = "content/" & name
+            if fileExists(root / path) and random.rand(2) == 0:
+              removeFile(root / path)
+              removed.add(path)
+            else:
+              content(name, "n: " & $random.rand(99) & "\nx-markdown:\n  t: '*" & $random.rand(99) & "*'\n")
+              changed.add(path)
+        if random.rand(1) == 0:
+          content("posts.yaml", posts())
+          changed.add("content/posts.yaml")
+        if random.rand(3) == 0: site = open()
+        checkpoint "round " & $round & ": " & changed.join(" ") & " -- " & removed.join(" ")
+        site.build(changed, removed)
+        check_like_full()

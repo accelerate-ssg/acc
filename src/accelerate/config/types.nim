@@ -74,3 +74,9 @@ proc isLeaf*(workflow: Workflow): bool =
 
 proc isComposition*(workflow: Workflow): bool =
   workflow.workflows.len > 0
+
+proc findWorkflow*(config: Config, name: string): Workflow =
+  for wf in config.workflows:
+    if wf.name == name:
+      return wf
+  raise newException(KeyError, "Workflow not found: " & name)
