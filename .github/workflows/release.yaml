@@ -139,6 +139,8 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/development' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v7
@@ -167,15 +169,42 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@v8
 
+      # A development build replaces the previous one under the same tag, so
+      # the tag is moved and the old release removed first. Running a version
+      # tag again does the same. The release becomes visible when all the
+      # files have been uploaded.
       - name: Create Release
-        uses: "marvinpinto/action-automatic-releases@latest"
-        with:
-          repo_token: "${{ secrets.GITHUB_TOKEN }}"
-          prerelease: "${{ steps.prepare_release.outputs.IS_PRERELEASE }}"
-          automatic_release_tag: "${{ steps.prepare_release.outputs.TAG_NAME }}"
-          title: "${{ steps.prepare_release.outputs.RELEASE_NAME }}"
-          files: |
-            ./acc-linux/acc-linux
-            ./acc-osx-arm64/acc-osx-arm64
-            ./acc-osx-x86/acc-osx-x86
-            ./acc-windows.exe/acc-windows.exe
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.prepare_release.outputs.TAG_NAME }}
+          TITLE: ${{ steps.prepare_release.outputs.RELEASE_NAME }}
+          PRERELEASE: ${{ steps.prepare_release.outputs.IS_PRERELEASE }}
+        run: |
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2> /dev/null; then
+            # For a development build, the commits since the previous one.
+            gh api "repos/$GH_REPO/compare/$TAG...$GITHUB_SHA" --jq '
+              [.commits[] | select(.parents | length < 2) |
+               "- \(.sha[0:7]): \(.commit.message | split("\n")[0]) (\(.commit.author.name))"] |
+              if length > 0 then "## Commits", .[] else empty end' > notes.md
+            if [ "$PRERELEASE" = true ]; then
+              gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$TAG" \
+                -f sha="$GITHUB_SHA" -F force=true --silent
+            fi
+          else
+            : > notes.md
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          fi
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release delete "$TAG" --yes
+          fi
+
+          gh release create "$TAG" --verify-tag --title "$TITLE" \
+            --notes-file notes.md --prerelease="$PRERELEASE" \
+            acc-linux/acc-linux \
+            acc-osx-arm64/acc-osx-arm64 \
+            acc-osx-x86/acc-osx-x86 \
+            acc-windows.exe/acc-windows.exe
