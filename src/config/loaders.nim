@@ -2,6 +2,33 @@ const
   STEP_KNOWN_KEYS = ["comment", "script", "command", "module",
                      "arguments", "depends_on", "timeout", "on_failure"]
 
+proc nestedOption(node: YamlNode, config: Config): JsonNode =
+  ## A mapping given as a step option, with everything in it. Unlike the
+  ## options beside it, which are all strings, an unquoted number, true,
+  ## false or null in here is one: this is data for a script, not a setting.
+  case node.kind
+  of yMapping:
+    result = newJObject()
+    for key, value in node.fields[]:
+      result[key.content] = nestedOption(value, config)
+  of ySequence:
+    result = newJArray()
+    for elem in node.elems: result.add nestedOption(elem, config)
+  of yScalar:
+    let text = safeInterpolateStr(some(node), config)
+    result = newJString(text)
+    if node.tag == yTagQuestionMark:          # written without quotes
+      case text
+      of "", "~", "null": result = newJNull()
+      of "true": result = newJBool(true)
+      of "false": result = newJBool(false)
+      else:
+        if text[0] in {'0' .. '9', '-'}:
+          try:
+            let number = parseJson(text)
+            if number.kind in {JInt, JFloat}: result = number
+          except CatchableError: discard
+
 proc loadStep(step: YamlNode, config: Config): Step =
   result = Step(
     comment: safeInterpolateStr(step.safeGet("comment"), config),
@@ -46,11 +73,7 @@ proc loadStep(step: YamlNode, config: Config): Step =
             arr.add(newJString(safeInterpolateStr(some(elem), config)))
           result.extraConfig[keyStr] = arr
         of yMapping:
-          # For nested objects, convert recursively via the YAML library
-          try:
-            result.extraConfig[keyStr] = parseJson($value)
-          except:
-            result.extraConfig[keyStr] = newJString($value)
+          result.extraConfig[keyStr] = nestedOption(value, config)
         # yAnchor and yAlias are not supported
 
 proc loadWorkflow(workflow: YamlNode, config: Config): Workflow =
