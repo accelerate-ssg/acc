@@ -158,8 +158,9 @@ They are written earlier when something may look for them in `destination`:
 So put commands that do not need the pages before the steps that render them.
 
 Templates, partials, content files and scripts are read once per build, however
-many steps use them. After a `command:` or `script:` step they are read again,
-since it may have changed them.
+many steps use them. After a `command:` or `script:` step, those whose
+modification time or size has changed are read again. A command that changes a
+file and keeps both, as `cp -p` can, is not noticed until the next build.
 
 When two steps produce the same path, the last one wins. A build that fails
 still writes the pages that did render. A page that cannot be written fails the

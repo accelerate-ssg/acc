@@ -165,7 +165,7 @@ proc runStep*(step: Step, state: State) =
     state.context.untrack()
     # It may have written templates, content or scripts, whether or not it
     # succeeded.
-    if step.stepKind in ["command", "script"]: state.source_texts.clear()
+    if step.stepKind in ["command", "script"]: state.recheck_sources()
 
   let elapsed = cpuTime() - startTime
   debug "Step completed in ", $(elapsed * 1000).int, "ms"

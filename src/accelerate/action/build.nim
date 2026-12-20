@@ -113,7 +113,7 @@ proc write_manifest(state: State) =
 proc release(state: State) =
   ## Let go of what only a running build needs.
   state.pages = initOrderedTable[string, string]()
-  state.source_texts = initTable[string, string]()
+  state.source_texts = initTable[string, SourceText]()
   state.produced_outputs = initOrderedSet[string]()
 
 proc start(state: State) =

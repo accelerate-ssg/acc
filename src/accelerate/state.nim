@@ -39,6 +39,14 @@ type
     modules*: HashSet[string]
       ## As in the render filter.
 
+  SourceText* = object
+    ## A file as it was when it was read.
+    text*: string
+    modified*: Time
+    size*: BiggestInt
+    checked*: bool
+      ## No command or script has run since the file was last looked at.
+
   State* = ref object
     context*: ContextStore
     config*: Config
@@ -89,9 +97,9 @@ type
     ## Rendered pages that are not on disk yet, by output path. See
     ## output.nim, which adds them and writes them.
     pages*: OrderedTable[string, string]
-    ## The templates, partials, content files and scripts read so far, by
-    ## absolute path. See `read_source`.
-    source_texts*: Table[string, string]
+    ## The templates, partials, content files and scripts this build has read,
+    ## by absolute path. See `read_source`.
+    source_texts*: Table[string, SourceText]
     ## Output paths of the pages this build rendered and the assets it copied,
     ## on disk or not.
     produced_outputs*: OrderedSet[string]
@@ -157,17 +165,37 @@ proc output_path*(state: State, output: string): string =
 proc read_source*(state: State, path: string): string =
   ## The text of one of the site's own files, read from disk the first time a
   ## build asks for it. Nothing outside the output directory changes while a
-  ## build runs, except by a command or a script, after which `runStep` empties
-  ## the table. The output directory does change, so a file in there is read
-  ## again every time and not kept.
+  ## build runs, except by a command or a script. After one of those the file is
+  ## read again if its modification time or size is another. The output directory
+  ## does change, so a file in there is read again every time and not kept.
   let
     path = path.normalizedPath
     destination = state.config.directories.destination
   if destination != "" and path.isRelativeTo(state.resolve(destination)):
     return readFile(path)
-  if path notin state.source_texts:
-    state.source_texts[path] = readFile(path)
-  state.source_texts[path]
+  state.source_texts.withValue(path, known):
+    if known.checked: return known.text
+
+  var source = SourceText(checked: true)
+  # Before reading, so that a write in the meantime shows the next time.
+  try:
+    let info = path.getFileInfo
+    source.modified = info.lastWriteTime
+    source.size = info.size
+  except OSError:
+    state.source_texts.del(path)
+    return readFile(path)  # which says what is wrong
+  state.source_texts.withValue(path, known):
+    if known.modified == source.modified and known.size == source.size:
+      known.checked = true
+      return known.text
+  source.text = readFile(path)
+  result = source.text
+  state.source_texts[path] = move(source)
+
+proc recheck_sources*(state: State) =
+  ## Something may have changed the files that were read.
+  for source in state.source_texts.mvalues: source.checked = false
 
 proc `{}=`*(state: State, keys: varargs[string], value: JsonNode) =
   state.context.setAccPath(keys, value)

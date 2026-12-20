@@ -3,7 +3,7 @@
 ## where that could show: steps that look at the
 ## files, paths two steps write to, failures, and selective builds.
 
-import std/[importutils, json, options, os, sequtils, sets, strutils, tables, tempfiles, unittest]
+import std/[importutils, json, options, os, sequtils, sets, strutils, tables, tempfiles, times, unittest]
 
 import accelerate
 import accelerate/config
@@ -104,6 +104,47 @@ suite "Writing pages":
 
     check not site.build().failed
     check state.source_texts.len == 0
+
+  test "after a command or a script only a file that changed is read again":
+    write("scripts/nothing.js", "")
+    write("scripts/change.js", "writeFile('content/site.yaml', 'name: by a script')")
+    let
+      state = open(load).state
+      path = root / "content/site.yaml"
+      # Whole seconds, which every file system can give back.
+      before = fromUnix(1_600_000_000)
+    setLastModificationTime(path, before)
+    proc run(step: Step) = state.runWorkflow(Workflow(name: "one", steps: @[step]))
+    check state.read_source(path) == "name: first\n"
+
+    # Something only a second read would find: other text, same time and size.
+    write("content/site.yaml", "name: FIRST\n")
+    setLastModificationTime(path, before)
+    for step in [Step(command: "true"), Step(script: "nothing.js")]:
+      run(step)
+      check state.read_source(path) == "name: first\n"
+
+    # Same size, another time.
+    run(Step(command: "printf 'name: third\\n' > content/site.yaml"))
+    check state.read_source(path) == "name: third\n"
+    # Same time, another size.
+    setLastModificationTime(path, before)
+    run(Step(command: "true"))
+    check state.read_source(path) == "name: third\n"
+    write("content/site.yaml", "name: the fourth\n")
+    setLastModificationTime(path, before)
+    check state.read_source(path) == "name: third\n"
+    run(Step(command: "true"))
+    check state.read_source(path) == "name: the fourth\n"
+
+    run(Step(script: "change.js"))
+    check state.read_source(path) == "name: by a script"
+
+    run(Step(command: "rm content/site.yaml"))
+    for attempt in 1 .. 2:
+      expect IOError: discard state.read_source(path)
+    write("content/site.yaml", "name: back\n")
+    check state.read_source(path) == "name: back\n"
 
   test "what a command or a script writes is what the steps after it read":
     write("src/parts/head.liquid", "old head")

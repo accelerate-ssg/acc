@@ -218,8 +218,8 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 - What may look at the output on disk has to have the pages written first.
   `reads_output` in `run_workflow.nim` says which steps do, and a condition
   that tests a file does too. A step that reads another directory is added there
-- The site's own files are read with `state.read_source`, once per build and
-  again after a command or a script. Neither they nor the pages outlive the
+- The site's own files are read with `state.read_source`, once per build. After
+  a command or a script it looks at their time and size again. Neither they nor the pages outlive the
   build: `release` in `action/build.nim` lets go of them
 - `context.cache` describes one output directory. A build that saves it writes
   the same random id to `<work>/build-id` and `<destination>.build-id`, and a
