@@ -17,6 +17,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/types/render_state/file_
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/page_context.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/portable_path.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/workflow_condition.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/script/engine.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/action/internal_functions/plain_headings.nim
 
 # End-to-end: build test/smoke_site with a built binary and check its output
@@ -132,14 +133,43 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 - Partials are passed in as a name -> source table; acc collects them from the
   step's search and partial directories, resolved against the project root
 
-**Script Execution** (`src/modules/script_runner/`):
-- Script steps run through a dynamically loaded runner library, not an
-  in-process interpreter: `loader.nim` opens it, `types.nim` is the ABI,
-  `runner.nim` wraps the calls
-- The library is optional — a build without it logs "Failed to load script
-  runner" and carries on, so a site with no script steps needs nothing
-- A script step that cannot run (missing file, no runner, `.nims`, an error
-  in the script) fails like any other step, so `on_failure: continue` applies
+**Script Execution** (`src/script/`):
+- `.js` and `.mjs` run on QuickJS-ng, compiled into the binary from the
+  sources in the `quickjs` package, which also binds the C API. Nothing is
+  loaded at run time
+- `types.nim` is the contract between the engine and acc, in plain Nim types:
+  `StateHost` is the build context (`state_host.nim` implements it over the
+  arena), and `PageHost` a rendered page as a pass may touch it. Nothing in acc
+  runs passes yet. `engine.nim` knows JavaScript and nothing about either
+- One engine is one runtime, kept for a whole step. A pass is a module whose
+  default export is called per page. There is one `page` object per engine,
+  and it and the elements reach the current host through the engine, so
+  nothing is bound again per page. An element carries the number of the call
+  it was made in, and throws when it is used in a later one
+- Passes share one global scope. `run_script` makes a new one per script and
+  is the only place with `readFile`, `writeFile`, `exec` and `execOutput`
+- `context` is a lazy Proxy over a `StateHost`, in passes and in scripts. The
+  proxy's target is the cache, and the attributes of a property there say
+  whether it was read, is missing, or is a known key with no value yet. The
+  cache lasts for one `run` and no longer, since the arena records each host
+  read against the page being worked on: a value carried over to the next
+  page would be a dependency nobody recorded. For the same reason only what
+  needs the length or the keys may ask the host for them
+- Writes stay in the proxies' targets. When a script has ended, `changes`
+  finds the top-level keys with a change somewhere below them and hands them
+  to `StateHost.write` in one call
+- Every callback from C is `raises: []`: a Nim exception must not pass
+  through the engine's frames, so `guarded` turns it into a JavaScript one.
+  A struct type bound from the header must list every field, since Nim leaves
+  the ones it does not know uninitialized
+- `settle` runs the pending jobs after every call, also a failed one, or
+  they would run as part of the next page
+- A build without `-d:release` aborts when an engine is closed with a value
+  still held, so run the tests without it. With `-d:release` they print
+  timings
+- A script step that cannot run (missing file, another extension than `.js` or
+  `.mjs`, an error in the script) fails like any other step, so
+  `on_failure: continue` applies
 
 **Logger** (`src/logger.nim`):
 - Multi-format structured logger with color support
@@ -156,11 +186,12 @@ checkout is enough to build.
 - No external fswatch library needed (native implementation)
 - No external mustache library needed (pitchfork renders both languages)
 
-Two sibling projects are ours, declared by git URL in `acc.nimble` and also
+Three sibling projects are ours, declared by git URL in `acc.nimble` and also
 listed as paths in `src/nim.cfg`, so a checkout that keeps them side by side
 compiles against those working copies rather than an installed snapshot:
 - `../pitchfork/` — the template engine
 - `../arena_context_store/` — the build context store
+- `../quickjs/` — QuickJS-ng and the binding to it
 
 ### Build Pipeline Flow
 
