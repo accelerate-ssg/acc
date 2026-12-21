@@ -2,6 +2,7 @@ import os
 
 import global_state
 import logger
+import build_id
 
 proc clean*( state: State ) =
   let work_dir = state.config.directories.work
@@ -19,3 +20,5 @@ proc clean*( state: State ) =
   if dest_dir != "":
     dest_dir.removeDir
     notice "Removed destination directory: ", dest_dir
+
+  state.config.remove_build_id

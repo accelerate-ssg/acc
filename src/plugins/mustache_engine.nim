@@ -6,6 +6,7 @@ import global_state
 import config
 import state as state_module
 import logger
+import output
 import plugins/shared_types
 import action/internal_functions/step_helpers
 import render_filter
@@ -74,8 +75,8 @@ proc run(step: Step, state: State) =
       try:
         if render_item.source_path notin compiled:
           compiled[render_item.source_path] = compile_template(readFile(absolute_path))
-        write_file(destination_path,
-                   compiled[render_item.source_path].render(context, partials))
+        state.write_output(destination_path,
+          compiled[render_item.source_path].render(context, partials))
         state.rendered_outputs.add(render_item.output_path)
       except CatchableError as e:
         error "Failed rendering ", render_item.source_path, " -> ",
