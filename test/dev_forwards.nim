@@ -77,6 +77,9 @@ suite "Forwards in the config":
                 "must be an http:// or https:// address")
     check fails("""{"dev_server": {"forward": [{"path": "/api", "to": "http://a/v1"}]}}""",
                 "without a path")
+    when not defined(ssl):
+      check fails("""{"dev_server": {"forward": [{"path": "/api", "to": "https://a"}]}}""",
+                  "built without TLS")
     check fails("""{"dev_server": {"forward": [{"path": "/api", "to": "http://a",
                   "headers": ["Key"]}]}}""", "'headers' must be a mapping")
     check fails("""{"dev_server": {"forward": [{"path": "/api", "to": "http://a",
@@ -151,6 +154,49 @@ suite "A forwarded request":
     check seen["origin"].getStr == "http://shop.localhost:1331"
     check seen["key"].getStr == "the key"
     check seen["keys"].getInt == 1
+
+  test "drops the headers Connection names, both ways, and keeps a HEAD's length":
+    let
+      upstream_port = free_port()
+      front_port = free_port()
+      upstream = newAsyncHttpServer()
+      front = newAsyncHttpServer()
+      forward = forwards_of("""{"dev_server": {"forward": [
+        {"path": "/", "to": "http://127.0.0.1:""" & $upstream_port.int & """"}]}}""")[0]
+
+    var seen: seq[string]
+    proc answer(request: Request) {.async, gcsafe.} =
+      {.cast(gcsafe).}:
+        for name, _ in request.headers.pairs:
+          seen.add name.toLowerAscii
+      await request.respond(Http200, "", newHttpHeaders({
+        "connection": "X-Back", "x-back": "1", "x-kept": "1",
+        "content-length": "1234"}))
+
+    proc pass(request: Request) {.async, gcsafe.} =
+      {.cast(gcsafe).}:
+        await request.pass_on(forward)
+
+    upstream.listen(upstream_port, "127.0.0.1")
+    front.listen(front_port, "127.0.0.1")
+    asyncCheck upstream.acceptRequest(answer)
+    asyncCheck front.acceptRequest(pass)
+
+    let client = newAsyncHttpClient()
+    client.headers = newHttpHeaders({
+      "Connection": "keep-alive, X-Hop", "X-Hop": "1", "X-Sent": "1"})
+    let response = waitFor client.request(
+      "http://127.0.0.1:" & $front_port.int & "/file.zip", HttpHead)
+    client.close()
+    upstream.close()
+    front.close()
+
+    check response.code == Http200
+    check "x-hop" notin seen
+    check "x-sent" in seen
+    check not response.headers.hasKey("x-back")
+    check response.headers.hasKey("x-kept")
+    check response.headers["content-length"] == "1234"
 
   test "a server that does not answer is a 502":
     let

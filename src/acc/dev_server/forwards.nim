@@ -36,6 +36,15 @@ const per_connection = ["connection", "keep-alive", "proxy-authenticate",
 proc fail(message: string) =
   raise newException(ForwardError, "dev_server.forward: " & message)
 
+proc not_passed_on(headers: HttpHeaders): seq[string] =
+  ## `per_connection`, and the fields a Connection header names.
+  result = @per_connection
+  for name, value in headers.pairs:
+    if name.toLowerAscii == "connection":
+      for field in value.split(','):
+        if field.strip != "":
+          result.add field.strip.toLowerAscii
+
 proc read_header(name: string, node: JsonNode,
                  env: proc (name: string): string): ForwardHeader =
   result.name = name
@@ -71,6 +80,10 @@ proc read_forward(node: JsonNode, env: proc (name: string): string): Forward =
   if result.to.scheme notin ["http", "https"] or result.to.hostname == "":
     fail("'" & path.getStr & "': 'to' must be an http:// or https:// address, " &
          "not '" & to.getStr & "'")
+  when not defined(ssl):
+    if result.to.scheme == "https":
+      fail("'" & path.getStr & "': acc is built without TLS, so 'to' must " &
+           "be an http:// address")
   if result.to.path notin ["", "/"] or result.to.query != "":
     fail("'" & path.getStr & "': 'to' is a server, without a path: the " &
          "request's own path is sent to it unchanged")
@@ -129,8 +142,9 @@ proc pass_on*(request: Request, forward: Forward) {.async.} =
     return
 
   let headers = newHttpHeaders()
+  let not_sent = request.headers.not_passed_on
   for name, value in request.headers.pairs:
-    if name.toLowerAscii notin per_connection:
+    if name.toLowerAscii notin not_sent:
       headers.add(name, value)
   for header in forward.headers:
     headers[header.name] = header.value
@@ -149,9 +163,13 @@ proc pass_on*(request: Request, forward: Forward) {.async.} =
                                         request.body, headers)
     body = await response.body
     code = response.code
+    let not_returned = response.headers.not_passed_on
     for name, value in response.headers.pairs:
-      if name.toLowerAscii notin per_connection:
+      if name.toLowerAscii notin not_returned:
         answer.add(name, value)
+    # The length of what a GET would return, where the body sent is empty.
+    if request.reqMethod == HttpHead and response.headers.hasKey("content-length"):
+      answer["content-length"] = response.headers["content-length"]
     debug "Forwarded ", request.reqMethod, " ", request.url.path, ": ", code
   except CatchableError as e:
     warn "Cannot forward ", request.url.path, " to ", $forward.to, ": ", e.msg

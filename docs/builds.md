@@ -56,9 +56,9 @@ dev_server:
 
 A request whose path is `path` or under it is sent to `to` instead of being
 answered from `destination`: `/api/orders?page=2` goes to
-`http://127.0.0.1:3000/api/orders?page=2`. `to` is a server only, with no
-path of its own. A path matches whole segments, so `/api/` does not catch
-`/apiary`, and the first entry that matches is used.
+`http://127.0.0.1:3000/api/orders?page=2`. `to` is an `http://` server,
+with no path of its own. A path matches whole segments, so `/api/` does not
+catch `/apiary`, and the first entry that matches is used.
 
 The request keeps its method, body and headers, `Host` and `Origin`
 included, so the service sees the address the browser used. Each header
@@ -71,8 +71,11 @@ SERVICE_KEY=... acc dev
 ```
 
 What the service answers goes back to the browser as it is, redirects
-included. While a variable a header needs is unset, or the service does not
-answer, the browser gets a 502 that says which, and the terminal says it too.
+included, once all of it has arrived: a response that streams, such as
+server-sent events, does not get through, and a service that never finishes
+answering leaves the browser waiting. While a variable a header needs is
+unset, or the service cannot be reached, the browser gets a 502 that says
+which, and the terminal says it too.
 `acc build` ignores the section.
 
 `/about:context` returns the whole build context as JSON, which shows what
