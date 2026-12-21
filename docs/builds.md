@@ -116,13 +116,8 @@ other forty-nine:
 [INFO]: Rendering 1 page(s) for this change
 ```
 
-That works for Liquid, which records what each page reads. The Mustache step
-reads the whole context for every page, so any content change renders all of
-its pages:
-
-```
-[INFO]: Rendering every @mustache page: its step reads the whole context.
-```
+Both template engines record what each page reads, so this holds for Liquid
+and Mustache alike.
 
 A `script:` step runs in every build that has something to do. What it writes to
 `context` is compared with what the build before had there, and the pages that

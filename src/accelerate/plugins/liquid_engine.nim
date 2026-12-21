@@ -11,6 +11,7 @@ import ../render_filter
 import arena_context_store
 import pitchfork/liquid_lib
 import ../page_context
+import ./page_overlays
 # Registers git_object_id, whose reads land in the page consumer tracked below.
 import ./git_filter
 
@@ -36,20 +37,6 @@ proc load_partials(step: Step, state: State): Table[string, string] =
         if path.endsWith(".html") or path.endsWith(".liquid"):
           let name = path.relative_to(dir)
           result[name] = state.read_source(path)
-
-proc overlay_for(arena: Arena, nodes: seq[NodeId]): VMValue =
-  ## The routing convention: no nodes renders as null, one node is the
-  ## value itself, several are a merged group.
-  case nodes.len
-  of 0:
-    VMValue(kind: vmNull)
-  of 1:
-    wrap_arena_node(arena, nodes[0])
-  else:
-    var group = VMValue(kind: vmArray)
-    for node in nodes:
-      group.arrayVal.add(wrap_arena_node(arena, node))
-    group
 
 proc run(step: Step, state: State) =
   let
@@ -88,19 +75,8 @@ proc run(step: Step, state: State) =
           let absolute_path = src_dir / render_item.source_path
           compiled[render_item.source_path] = compile_template(state.read_source(absolute_path))
 
-        var overlays = initTable[string, VMValue]()
-        overlays["item"] = overlay_for(state.context.arena, render_item.item_nodes)
-        var items = VMValue(kind: vmArray)
-        for node in render_item.items_nodes:
-          items.arrayVal.add(wrap_arena_node(state.context.arena, node))
-        overlays["items"] = items
-        # Eager, not an arena node: the value is derived from this page's
-        # own route, so it is not a context read to attribute to anything.
-        var page = VMValue(kind: vmObject,
-                           objectVal: initOrderedTable[string, VMValue]())
-        page.objectVal["path"] = VMValue(
-          kind: vmString, stringVal: url_path(render_item.output_path))
-        overlays["page"] = page
+        let overlays = page_overlays(state.context.arena, render_item.item_nodes,
+                                     render_item.items_nodes, render_item.output_path)
 
         var used = new HashSet[string]
         state.add_page(render_item.output_path,
