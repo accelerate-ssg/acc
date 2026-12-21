@@ -504,22 +504,25 @@ proc put_back*(ctx: ContextStore) =
   ## Bring the nodes that were set aside up to date and bind them again. To be
   ## called under a consumer, whose writes are then the real differences.
   ##
+  ## The nodes this build made are merged into them as content is: unchanged
+  ## ones keep the old ids and record nothing. Where the old ones have to be
+  ## replaced, the new ones take their place as they are, with what they were
+  ## loaded with, as in a build that loads everything. Nothing reads them on
+  ## the way, as nothing read them when they were made into a JsonNode first.
+  ##
   ## The last one first: it can have an earlier one inside it.
   for keys in toSeq(ctx.aside.keys).reversed:
     let before = ctx.aside[keys]
-    var
-      now, parent: NodeId
-      value: JsonNode
+    var now, parent: NodeId
     ctx.untracked:
       now = ctx.lookupPath(keys)
       if now != InvalidNodeId:
         parent = ctx.lookupPath(keys[0 ..< keys.len - 1])
         if before != InvalidNodeId:
-          value = ctx.arena.toJson(now)
           ctx.arena.objSet(parent, keys[^1], before)
     if now == InvalidNodeId: continue  # A script has replaced what it was in.
     if before == InvalidNodeId: ctx.arena.objSet(parent, keys[^1], now)
-    else: ctx.mergePath(keys, value)
+    else: ctx.mergePathFrom(keys, addr ctx.arena, now, adopt = true)
   for key in ctx.hidden: ctx.unbindPath([key])
   ctx.aside.clear()
   ctx.hidden.clear()

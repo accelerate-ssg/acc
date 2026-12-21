@@ -363,6 +363,53 @@ proc check_sequence(name: string, files: openArray[(string, seq[string])]) =
     if p.differences.len > 0: echo "    ", p.differences
     p.read_all("@page step " & $i)
 
+var r = initRand(20261221)
+  ## Random content, the same in every run.
+
+proc scalar(): JsonNode =
+  case r.rand(5)
+  of 0: newJInt(r.rand(3))
+  of 1: newJFloat(float(r.rand(3)) / 2)
+  of 2: newJString(["a", "b", "", "a longer string value"][r.rand(3)])
+  of 3: newJBool(r.rand(1) == 0)
+  of 4: newJNull()
+  else: newJString($r.rand(1000))
+proc tree(depth: int): JsonNode =
+  if depth <= 0 or r.rand(2) == 0: return scalar()
+  if r.rand(1) == 0:
+    result = newJArray()
+    for i in 0 ..< r.rand(4): result.add(tree(depth - 1))
+  else:
+    result = newJObject()
+    for i in 0 ..< r.rand(4): result[["a", "b", "c", "d", "e"][r.rand(4)]] = tree(depth - 1)
+proc mutate(j: JsonNode, depth: int): JsonNode =
+  ## A copy with one random change somewhere, or several.
+  result = j.copy
+  case r.rand(9)
+  of 0: return tree(depth)
+  of 1: return scalar()
+  else: discard
+  case result.kind
+  of JArray:
+    if result.len > 0 and r.rand(2) == 0: result.elems.setLen(r.rand(result.len - 1))
+    elif r.rand(1) == 0: result.add(tree(depth))
+    if result.len > 0:
+      let i = r.rand(result.len - 1)
+      result.elems[i] = mutate(result.elems[i], depth - 1)
+  of JObject:
+    let keys = toSeq(result.keys)
+    if keys.len > 0 and r.rand(3) == 0: result.delete(keys[r.rand(keys.len - 1)])
+    elif r.rand(2) == 0: result[["a", "b", "c", "f"][r.rand(3)]] = tree(depth)
+    elif keys.len > 1 and r.rand(1) == 0:
+      var reordered = newJObject()
+      for k in keys.reversed: reordered[k] = result[k]
+      result = reordered
+    let left = toSeq(result.keys)
+    if left.len > 0:
+      let k = left[r.rand(left.len - 1)]
+      result[k] = mutate(result[k], depth - 1)
+  else: discard
+
 suite "Reconciling arena to arena, beside the JsonNode path":
   test "a value changed":
     check_sequence("value", [("posts.yaml", @[
@@ -417,50 +464,6 @@ suite "Reconciling arena to arena, beside the JsonNode path":
       "{\"a\": [1, 2.5]}", "{\"b\": 99999999999999999999999}", "[1, 2]", ""])])
 
   test "random content and random changes":
-    var r = initRand(20261221)
-    proc scalar(): JsonNode =
-      case r.rand(5)
-      of 0: newJInt(r.rand(3))
-      of 1: newJFloat(float(r.rand(3)) / 2)
-      of 2: newJString(["a", "b", "", "a longer string value"][r.rand(3)])
-      of 3: newJBool(r.rand(1) == 0)
-      of 4: newJNull()
-      else: newJString($r.rand(1000))
-    proc tree(depth: int): JsonNode =
-      if depth <= 0 or r.rand(2) == 0: return scalar()
-      if r.rand(1) == 0:
-        result = newJArray()
-        for i in 0 ..< r.rand(4): result.add(tree(depth - 1))
-      else:
-        result = newJObject()
-        for i in 0 ..< r.rand(4): result[["a", "b", "c", "d", "e"][r.rand(4)]] = tree(depth - 1)
-    proc mutate(j: JsonNode, depth: int): JsonNode =
-      ## A copy with one random change somewhere, or several.
-      result = j.copy
-      case r.rand(9)
-      of 0: return tree(depth)
-      of 1: return scalar()
-      else: discard
-      case result.kind
-      of JArray:
-        if result.len > 0 and r.rand(2) == 0: result.elems.setLen(r.rand(result.len - 1))
-        elif r.rand(1) == 0: result.add(tree(depth))
-        if result.len > 0:
-          let i = r.rand(result.len - 1)
-          result.elems[i] = mutate(result.elems[i], depth - 1)
-      of JObject:
-        let keys = toSeq(result.keys)
-        if keys.len > 0 and r.rand(3) == 0: result.delete(keys[r.rand(keys.len - 1)])
-        elif r.rand(2) == 0: result[["a", "b", "c", "f"][r.rand(3)]] = tree(depth)
-        elif keys.len > 1 and r.rand(1) == 0:
-          var reordered = newJObject()
-          for k in keys.reversed: reordered[k] = result[k]
-          result = reordered
-        let left = toSeq(result.keys)
-        if left.len > 0:
-          let k = left[r.rand(left.len - 1)]
-          result[k] = mutate(result[k], depth - 1)
-      else: discard
     for round in 0 ..< 40:
       var versions: array[3, seq[string]]
       var docs = [tree(4), tree(4), tree(4)]
@@ -565,3 +568,161 @@ suite "Loading a file is all or nothing, and an unchanged one changes nothing":
       check p.state.context.arena.strings == strings
       check p.state.context.arena.writeSet(
         p.state.context.consumer("@load " & p.dir / "n.yaml")).len == 1
+
+# ─── Putting back what a selective build set aside ──────────────────────
+#
+# `put_back` merges the nodes a selective build made into those it set aside.
+# It used to turn them into a JsonNode first; the reference below is that
+# code. The two have to leave the same context and make the same pages
+# stale. They need not create the same nodes: the new one binds the nodes
+# the build made where the old one made copies of them.
+
+import std/importutils
+privateAccess(ContextStore)
+
+proc old_put_back(ctx: ContextStore) =
+  for keys in toSeq(ctx.aside.keys).reversed:
+    let before = ctx.aside[keys]
+    var
+      now, parent: NodeId
+      value: JsonNode
+    ctx.untracked:
+      now = ctx.lookupPath(keys)
+      if now != InvalidNodeId:
+        parent = ctx.lookupPath(keys[0 ..< keys.len - 1])
+        if before != InvalidNodeId:
+          value = ctx.arena.toJson(now)
+          ctx.arena.objSet(parent, keys[^1], before)
+    if now == InvalidNodeId: continue
+    if before == InvalidNodeId: ctx.arena.objSet(parent, keys[^1], now)
+    else: ctx.mergePath(keys, value)
+  for key in ctx.hidden: ctx.unbindPath([key])
+  ctx.aside.clear()
+  ctx.hidden.clear()
+  ctx.sets_aside = false
+
+type Scenario = object
+  first, second: seq[(seq[string], JsonNode)]
+  script: JsonNode   ## what a script writes, or nil
+  reads: seq[seq[string]]
+
+proc play(s: Scenario, old: bool): ContextStore =
+  ## A build that loads everything, pages that read, then one that loads
+  ## only `second` and settles.
+  let ctx = newContextStore()
+  for (key, value) in s.first:
+    discard ctx.track("@load " & key.join("/"))
+    # As parse does: the file's origin on what it creates.
+    let origin = ctx.arena.registerOrigin(sfYaml, key.join("/"))
+    ctx.arena.pushOrigin(origin)
+    ctx.mergePath(key, value)
+    ctx.arena.popOrigin()
+    ctx.untrack()
+  discard ctx.track("@page everything")
+  discard ctx.arena.toJson(ctx.root)
+  ctx.untrack()
+  for i, path in s.reads:
+    discard ctx.track("@page " & $i)
+    let node = ctx.lookupPath(path)
+    if node != InvalidNodeId: discard ctx.arena.toJson(node)
+    ctx.untrack()
+  ctx.sets_aside = true
+  for (key, _) in s.second.sortedByIt(it[0].len):
+    ctx.untracked:
+      if ctx.lookupPath(key) != InvalidNodeId: ctx.set_aside(key, ctx.arena.newObj())
+  for (key, value) in s.second:
+    let loader = ctx.track("@load " & key.join("/"))
+    # As parse does: the file's origin on what it creates.
+    let origin = ctx.arena.registerOrigin(sfYaml, key.join("/"))
+    ctx.arena.pushOrigin(origin)
+    ctx.mergePath(key, value)
+    ctx.arena.popOrigin()
+    ctx.untrack()
+    if ctx.is_aside(key): ctx.arena.clearTracking(loader)
+  if s.script != nil:
+    discard ctx.track("@script s.js -> page.html")
+    ctx.applyScriptChanges(s.script)
+    ctx.untrack()
+  # A step that reads what was loaded, as @markdown does.
+  discard ctx.track("@step reader")
+  discard ctx.arena.toJson(ctx.root)
+  ctx.untrack()
+  discard ctx.track("@context")
+  if old: ctx.old_put_back() else: ctx.put_back()
+  ctx.untrack()
+  ctx
+
+proc next_build(ctx: ContextStore, s: Scenario): HashSet[string] =
+  ## The pages that a build after it renders, when it loads `second` changed
+  ## once more.
+  discard ctx.track("@page after")
+  discard ctx.arena.toJson(ctx.root)
+  ctx.untrack()
+  var writers: HashSet[uint32]
+  for (key, value) in s.second:
+    writers.incl(ctx.track("@load " & key.join("/")))
+    # A script can have made what holds the key a list, which raises in both.
+    try: ctx.mergePath(key, if value.kind == JObject: %*{"changed": 1} else: %*[1])
+    except ValueError: discard
+    ctx.untrack()
+  for id in ctx.arena.invalidatedBy(writers):
+    if ctx.consumer_label(id).startsWith("@page "): result.incl(ctx.consumer_label(id))
+
+proc compare_put_back(s: Scenario): seq[string] =
+  let a = s.play(old = true)
+  let b = s.play(old = false)
+  if $a.toJson != $b.toJson: result.add("toJson: " & $a.toJson & " / " & $b.toJson)
+  if a.arena.invalidatedBy(a.consumer("@context")) != b.arena.invalidatedBy(b.consumer("@context")):
+    result.add("stale pages")
+  if b.arena.nodeCount > a.arena.nodeCount: result.add("more nodes")
+  if a.next_build(s) != b.next_build(s): result.add("pages of the next build")
+
+suite "Putting back what was set aside, beside the JsonNode path":
+  test "by hand":
+    let posts = %*[{"slug": "a", "title": "One"}, {"slug": "b", "title": "Two"}]
+    let site = %*{"name": "x", "nav": ["a", "b"]}
+    let list = %*{"title": "list", "items": [1, 2]}
+    let base = @[(@["posts"], posts), (@["site"], site), (@["shop"], %*{"name": "s"}),
+                 (@["shop", "list"], list)]
+    let reads = @[@["posts"], @["site", "name"], @["site", "nav"], @["shop", "list", "items"]]
+    for second in [
+        @[(@["posts"], posts)],
+        @[(@["posts"], %*[{"slug": "a", "title": "Renamed"}, {"slug": "b", "title": "Two"}])],
+        @[(@["posts"], %*[{"slug": "a", "title": "One"}])],
+        @[(@["posts"], %*[{"slug": "a", "title": "One"}, {"slug": "b", "title": "Two"}, {"slug": "c"}])],
+        @[(@["posts"], %*{"not": "a list"})],
+        @[(@["site"], %*{"nav": ["a", "b"], "name": "x"})],
+        @[(@["site"], %*{"name": "y", "nav": ["a", {"b": 1}]})],
+        @[(@["shop"], %*{"name": "s"}), (@["shop", "list"], %*{"title": "other", "items": [1]})],
+        @[(@["shop", "list"], %*{"title": "list", "items": [1, 2, 3]})],
+        @[(@["brand", "new"], %*{"v": 1})]]:
+      for script in [nil, %*{"shop": {"name": "s", "list": {"title": "by script"}}},
+                     %*{"posts": [{"slug": "z"}]}, %*{"fresh": 1}]:
+        checkpoint $second & " " & (if script.isNil: "no script" else: $script)
+        check compare_put_back(Scenario(first: base, second: second, script: script,
+                                        reads: reads)).len == 0
+
+  test "at random":
+    let keys = @[@["a"], @["a", "b"], @["c"], @["d"]]
+    for round in 0 ..< 300:
+      var s: Scenario
+      for key in keys:
+        var value = tree(4)
+        if key == @["a"]: value = %*{"x": value, "y": tree(2)}
+        s.first.add((key, value))
+      for (key, value) in s.first:
+        if r.rand(2) > 0:
+          var changed = if r.rand(3) == 0: value else: mutate(value, 4)
+          if key == @["a"] and changed.kind != JObject: changed = %*{"x": changed}
+          s.second.add((key, changed))
+      if r.rand(2) == 0:
+        let top = ["a", "c", "d", "e"][r.rand(3)]
+        s.script = %*{top: tree(3)}
+      for i in 0 ..< 4:
+        var path = keys[r.rand(keys.len - 1)]
+        if r.rand(1) == 0: path.add(["x", "y", "b", "a"][r.rand(3)])
+        s.reads.add(path)
+      checkpoint $round
+      let found = compare_put_back(s)
+      check found.len == 0
+      if found.len > 0: echo "    ", found
