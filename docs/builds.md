@@ -174,7 +174,11 @@ leave that release as it was. On Windows, replacing a read-only file also
 clears the read-only flag of its other hardlinks.
 
 The new file has the name of the target with `.tmp` added, and is deleted if
-writing fails. Only a build that is killed can leave one behind.
+writing fails. Only a build that is killed can leave one behind. A file whose
+target does not exist yet, as in a first build, is written in place, since
+there is nothing to replace; it is deleted if writing fails.
+
+Pages are written, and assets copied, on several threads.
 
 The mode covers the pages and what `@copy` copies. A `command:` or `script:`
 step writes its own files, in its own way.

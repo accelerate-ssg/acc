@@ -140,6 +140,11 @@ proc runStep*(step: Step, state: State) =
   # Finer consumers (one per loaded file, later one per rendered page)
   # push on top of this inside the step.
   discard state.context.track("@step " & stepLabel(step))
+  # Only these leave the context as `@yaml` loaded it, so `@markdown` can
+  # convert what `@yaml` noted rather than walk the whole context.
+  if not (step.stepKind == "module" and
+          step.module.strip in ["@yaml", "@copy", "@markdown", "@mustache", "@liquid"]):
+    state.markdown_sources_complete = false
   try:
     let kind = step.stepKind
     case kind:
