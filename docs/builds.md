@@ -114,6 +114,40 @@ its pages:
 [INFO]: Rendering every @mustache page: its step reads the whole context.
 ```
 
+A `script:` step runs in every build that has something to do. What it writes to
+`context` is compared with what the build before had there, and the pages that
+read a value that differs are rendered again. A script that writes the same feed
+as the last time renders nothing, and one that writes the current time renders
+the pages that show it. That is the way to show the time on a page:
+
+```js
+// .acc/scripts/time.js
+context.year = new Date().getFullYear();
+```
+
+### What is loaded
+
+A selective build continues from the context in the cache, and loads only the
+content files that changed. These are loaded along with them:
+
+- files that share a key with one that changed, such as `shop.yaml` and
+  `shop/list.yaml`
+- files with a top-level key that a `script:` step changed in the build before,
+  so that the script finds them as they are on disk
+
+All content is loaded when that is not enough to go by:
+
+- after a build that failed
+- when a `command:` step runs before `@yaml`, since it may have written content
+- when a `script:` step runs before `@yaml` or `@markdown`, or comes after a
+  step that renders or processes pages, or is in the same workflow as one
+- when more than one step is an `@yaml` step
+
+So put scripts in a workflow of their own between the content and the pages.
+
+A plain `acc build` loads everything, and leaves nothing of earlier builds in
+the cache.
+
 ## How output is written
 
 acc writes the files in `destination` in one of two ways, which `--output`

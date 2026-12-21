@@ -289,7 +289,10 @@ over a collection, or asking for its length or keys, makes the page depend on
 the whole collection, and reading one value makes it depend on that value.
 
 Each script step starts afresh: nothing but `context` is carried from one to the
-next.
+next. [What a change renders](builds.md#what-a-change-renders) says which pages
+follow from what a script writes, and
+[What is loaded](builds.md#what-is-loaded) where to put a script step so that
+a build does not have to load all the content.
 
 A script step fails, like any other step, when the script file does not
 exist, when it is not a `.js` or `.mjs` file, or when the script raises an

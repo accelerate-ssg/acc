@@ -22,7 +22,7 @@
 ##
 ## With no previous build to narrow against, everything renders.
 
-import std/[sets, os, strutils, algorithm, sequtils]
+import std/[sets, os, strutils, tables, algorithm, sequtils]
 import ./portable_path
 
 import ./logger
@@ -31,6 +31,42 @@ import ./state as state_module
 import arena_context_store
 import ./action/internal_functions/step_helpers
 import ./plugins/git_filter
+
+proc add_stale(state: State, stale: HashSet[uint32]) =
+  ## Render the pages of these consumers.
+  for id in stale:
+    let label = state.context.consumer_label(id)
+    if label.startsWith("@page "):
+      state.render_filter.pages.incl(label[6 .. ^1])
+    elif label.startsWith("@step "):
+      state.render_filter.modules_all.incl(label[6 .. ^1])
+    else:
+      # A script that read what changed while working on a page. The page is
+      # rendered again and so processed again, from a clean start.
+      let (script, output) = parse_script_label(label)
+      if output != "":
+        debug "Stale: ", output, ", for what ", script, " read"
+        state.render_filter.pages.incl(output)
+    # "@router" staleness is covered by the route-set diff; "@load" and
+    # "@file" consumers are writers, not pages.
+
+proc add_written_by*(state: State, label: string) =
+  ## Render the pages that read what this consumer has written.
+  if not state.context.known_consumer(label): return
+  let stale = state.context.arena.invalidatedBy(state.context.consumer(label))
+  if stale.len > 0: state.context_changed = true
+  if not state.render_filter.all: state.add_stale(stale)
+
+proc settle_context*(state: State) =
+  ## A build that loads only changed content has loaded it, converted its
+  ## Markdown and run the scripts. Compare the result with what the last build
+  ## had there, and render the pages that read what differs.
+  if not state.context.sets_aside: return
+  const label = "@context"
+  discard state.context.track(label)
+  try: state.context.put_back()
+  finally: state.context.untrack()
+  state.add_written_by(label)
 
 proc compute_stale*(state: State) =
   ## The invalidation half, once per build.
@@ -65,21 +101,7 @@ proc compute_stale*(state: State) =
     if state.context.known_consumer(label):
       stale.incl(state.context.arena.invalidatedBy(state.context.consumer(label)))
 
-  for id in stale:
-    let label = state.context.consumer_label(id)
-    if label.startsWith("@page "):
-      state.render_filter.pages.incl(label[6 .. ^1])
-    elif label.startsWith("@step "):
-      state.render_filter.modules_all.incl(label[6 .. ^1])
-    else:
-      # A script that read what changed while working on a page. The page is
-      # rendered again and so processed again, from a clean start.
-      let (script, output) = parse_script_label(label)
-      if output != "":
-        debug "Stale: ", output, ", for what ", script, " read"
-        state.render_filter.pages.incl(output)
-    # "@router" staleness is covered by the route-set diff; "@load" and
-    # "@file" consumers are writers, not pages.
+  state.add_stale(stale)
 
 proc ensure_render_filter*(state: State, step: Step) =
   ## Prepare the filter for an engine step: the build-wide stale set,
@@ -88,6 +110,11 @@ proc ensure_render_filter*(state: State, step: Step) =
   state.compute_stale()
 
   let step_glob = step.glob()
+  var matching: Table[string, bool]
+  proc of_this_step(source: string): bool =
+    # One answer per file, since a template can have many pages.
+    if source notin matching: matching[source] = source.matches(step_glob)
+    matching[source]
 
   # Changed templates render all their pages.
   if state.changed_sources.len > 0:
@@ -100,12 +127,12 @@ proc ensure_render_filter*(state: State, step: Step) =
   if state.context.previous_outputs.len > 0:
     var now = initHashSet[string]()
     for item in state.render_state:
-      if item.source_path.matches(step_glob):
+      if item.source_path.of_this_step:
         now.incl(item.output_path)
 
     var before = initHashSet[string]()
     for (source, output) in state.context.previous_outputs:
-      if source.matches(step_glob):
+      if source.of_this_step:
         before.incl(output)
 
     var added, removed: seq[string]
@@ -131,7 +158,8 @@ proc ensure_render_filter*(state: State, step: Step) =
         notice "Removed page: ", output
       state.removed_outputs.add(output)
 
-  if not state.render_filter.all and state.changed_content.len > 0:
+  if not state.render_filter.all and
+     (state.changed_content.len > 0 or state.context_changed):
     var pages = toSeq(state.render_filter.pages)
     pages.sort()
     if step.module in state.render_filter.modules_all:

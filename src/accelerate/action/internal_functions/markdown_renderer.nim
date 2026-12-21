@@ -5,6 +5,7 @@ import ../../logger
 import markdown
 import arena_context_store
 import ./plain_headings
+import ./key_stack
 
 proc getExtraConfigStr(step: Step, key: string, default: string): string =
   if step.extraConfig != nil and step.extraConfig.hasKey(key):
@@ -57,6 +58,15 @@ proc for_each_matching_member(node: JsonNode, step: Step, callback: proc, curren
       else: content = $node
     callback_if_matches(current_dotted_path, content)
 
+proc changed_parts(state: state_module.State): seq[seq[string]] =
+  ## The keys that this build has loaded again, without those inside another.
+  ## The rest of the context was converted by an earlier build.
+  for key in state.loaded_keys:
+    var inside = key in result
+    for other in state.loaded_keys:
+      if other.len < key.len and other.overlaps(key): inside = true
+    if not inside: result.add(key)
+
 proc run*(step: Step, state: state_module.State) =
   let markdown_config = plainHeadingConfig()
 
@@ -70,10 +80,15 @@ proc run*(step: Step, state: state_module.State) =
   let origin = state.context.arena.registerOrigin(sfComputed, "@markdown")
   state.context.arena.pushOrigin(origin)
   try:
-    state.context.toJson.for_each_matching_member(step,
-      proc (path, content: string) =
-        let html = markdown(content, markdown_config)
-        state{path} = newJString(html)
-    )
+    proc convert(path, content: string) =
+      let html = markdown(content, markdown_config)
+      state{path} = newJString(html)
+
+    if state.loads_changes_only:
+      for key in state.changed_parts:
+        state.context.getPath(key).for_each_matching_member(step, convert,
+                                                            "." & key.join("."))
+    else:
+      state.context.toJson.for_each_matching_member(step, convert)
   finally:
     state.context.arena.popOrigin()

@@ -1,4 +1,4 @@
-import os, json, sequtils, strutils, tables, times, options
+import os, json, sequtils, sets, strutils, tables, times, options
 import ../portable_path
 
 import ../logger
@@ -6,6 +6,7 @@ import ../state as state_module
 import ../config
 import ../run_command
 import ../output
+import ../render_filter
 import ../script/[engine, state_host]
 import ./internal_functions/[copy, yaml_loader, markdown_renderer, postprocess]
 import ./internal_functions/step_helpers as sh
@@ -13,12 +14,6 @@ import ../plugins/registry
 import ../plugins/git_filter
 import ../workflow_condition
 import ../types/render_state/calculate
-
-proc findWorkflow*(config: Config, name: string): Workflow =
-  for wf in config.workflows:
-    if wf.name == name:
-      return wf
-  raise newException(KeyError, "Workflow not found: " & name)
 
 proc setWorkflowEnv(state: State, workflow: Workflow) =
   for envEntry in workflow.env:
@@ -30,6 +25,9 @@ proc runModuleStep(step: Step, state: State) =
   let moduleName = step.module.strip
   let name = if moduleName.startsWith("@"): moduleName[1..^1] else: moduleName
   notice "Running module: ", name
+
+  # When the content was loaded in this same workflow.
+  if step.works_on_pages: state.settle_context()
 
   # Check plugin registry first (template engines)
   if hasEngine(name):
@@ -77,12 +75,17 @@ proc runScriptStep(step: Step, state: State) =
   case ext:
   of ".js", ".mjs":
     let engine = new_engine()
-    defer: engine.close()
+    defer:
+      if engine.changes_files: state.command_ran = true
+      engine.close()
     try:
       let value = engine.run_script(resolvedPath, state.read_source(resolvedPath),
                                     new_state_host(state.context, writable = true),
                                     state.commands)
       debug "Script result: ", $value
+      # Otherwise `settle_context` finds these, when all scripts are done.
+      if not state.context.sets_aside and not state.render_filter.all:
+        state.add_written_by("@step " & step.stepLabel)
     except ScriptError as e:
       error e.stacktrace
       raise
@@ -166,9 +169,30 @@ proc runStep*(step: Step, state: State) =
     # It may have written templates, content or scripts, whether or not it
     # succeeded.
     if step.stepKind in ["command", "script"]: state.recheck_sources()
+    if step.stepKind == "command": state.command_ran = true
 
   let elapsed = cpuTime() - startTime
   debug "Step completed in ", $(elapsed * 1000).int, "ms"
+
+proc pages_are_unaffected(state: State, page_globs: seq[Glob]): bool =
+  ## Whether the workflow with these templates would route the same pages as in
+  ## the build before and render none of them. Only asked of a build that knows
+  ## all the content that changed, which `@yaml` has then loaded already.
+  if state.render_filter.all or not state.loads_changes_only or
+     state.command_ran or state.context_changed or
+     state.changed_content.len > 0:
+    return false
+  for source in state.changed_sources & state.removed_sources:
+    if page_globs.anyIt(source.matches(it)): return false
+  # Nor is there a page that shows the id of a changed file, or that a failed
+  # build has left.
+  state.compute_stale()
+  if state.render_filter.all or state.render_filter.pages.len > 0 or
+     state.render_filter.modules_all.len > 0:
+    return false
+  # A workflow whose condition was not met the last time has no pages yet.
+  state.context.previous_outputs.anyIt(
+    (let source = it.source; page_globs.anyIt(source.matches(it))))
 
 proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
   let indent = "  ".repeat(depth)
@@ -193,13 +217,33 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
       runWorkflow(state, childWorkflow, depth + 1)
 
   elif workflow.isLeaf:
+    # The files that get rendered, for a workflow that does that at all.
+    var page_globs: seq[Glob]
+    for step in workflow.steps:
+      if step.module != "" and hasEngine(step.module): page_globs.add(sh.glob(step))
+
+    if workflow.works_on_pages: state.settle_context()
+
+    # Before anything is tracked: the steps that are left out keep the record
+    # of what they read when they last ran.
+    if page_globs.len > 0 and state.pages_are_unaffected(page_globs):
+      info indent, "No page of this workflow is affected"
+      state.render_state = @[]
+      for entry in state.context.previous_outputs:
+        if page_globs.anyIt(entry.source.matches(it)): state.routed_outputs.add(entry)
+      for step in workflow.steps:
+        if step.module == "" or not hasEngine(step.module): runStep(step, state)
+      return
+
     # Calculate render state for this workflow's steps. The router's
     # context reads are attributed to a per-workflow router consumer, so
     # a data change can later be recognized as making the route table
     # itself stale.
     discard state.context.track("@router " & workflow.name)
     try:
-      state.render_state = calculate_render_state(state.config, workflow.steps, state.context, state.source_files)
+      state.render_state =
+        if page_globs.len == 0: @[]
+        else: calculate_render_state(state.config, workflow.steps, state.context, state.source_files)
     finally:
       state.context.untrack()
     # Only a rendering step's pages are routes. A @copy or @yaml step has a
@@ -217,14 +261,11 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
     #
     # @copy records its own routes directly, so excluding them here loses
     # nothing it needs.
+    var renders: Table[string, bool]  # by source file, which can have many pages
     for item in state.render_state:
-      var renders = false
-      for step in workflow.steps:
-        if step.module != "" and hasEngine(step.module) and
-           item.source_path.matches(sh.glob(step)):
-          renders = true
-          break
-      if renders:
+      if item.source_path notin renders:
+        renders[item.source_path] = page_globs.anyIt(item.source_path.matches(it))
+      if renders[item.source_path]:
         state.routed_outputs.add((item.source_path, item.output_path))
 
     # Run steps

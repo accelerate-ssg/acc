@@ -1,4 +1,4 @@
-import std/[json, os, strutils]
+import std/[algorithm, json, options, os, sequtils, sets, strutils, times]
 import yaml/[tojson, native, parser]
 import ../../logger
 import ../../portable_path
@@ -8,6 +8,7 @@ import ../../config
 import arena_context_store
 import ./[step_helpers, key_stack]
 import ../../page_context
+import ../../plugins/registry
 
 proc yamlToJson*(data: string): JsonNode =
   ## Parse YAML content. NimYAML parses a superset of JSON, so this also
@@ -64,6 +65,7 @@ proc registerContentLoaders*(state: State) =
 proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: string) =
   stack.mark()
   stack.add_file_path(relative_path)
+  state.loaded_keys.add(stack.atoms)
   # The render pass binds these keys per page, so a file loaded at one of
   # them is shadowed in every template. Loading it anyway keeps the build
   # working for anything reading it by a longer path, but the file is not
@@ -103,6 +105,81 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
     state.context.untrack()
     stack.clear()
 
+proc can_load_changes_only(state: State): bool =
+  ## Whether the context holds the content as `@yaml` and `@markdown` left it,
+  ## so that only what changed since has to be loaded.
+  if state.render_filter.all or not state.has_previous_build or
+     state.content_stamp.isNone or state.command_ran:
+    return false
+  if state.config.workflows.foldl(a + b.steps.countIt(it.module in ["@yaml", "yaml"]), 0) != 1:
+    return false
+  var
+    loaders = 0
+    scripts = false
+    pages = false
+  for workflow in state.config.built_workflows:
+    # Routes are worked out when a workflow starts, before any step of it.
+    if workflow.works_on_pages: pages = true
+    for step in workflow.steps:
+      case step.stepKind
+      of "script":
+        # What scripts change is compared when the last one is done. Before the
+        # content is loaded or after a page has used it is another matter.
+        if loaders == 0 or pages: return false
+        scripts = true
+      of "module":
+        if step.module in ["@yaml", "yaml"]: inc loaders
+        # A script before this one has to find the Markdown, not the HTML.
+        if step.module in ["@markdown", "markdown"] and scripts: return false
+      else: discard
+  loaders == 1
+
+proc set_script_keys_aside(state: State, keys: seq[seq[string]]): HashSet[int] =
+  ## Give the scripts of this build the content as it is in the files, at the
+  ## keys where those of the last build changed it. Returns the files that takes.
+  let written = state.context.script_keys
+  state.context.script_keys = @[]
+  state.context.sets_aside = true
+  for key in written:
+    var from_files = false
+    for i, other in keys:
+      if other[0] == key:
+        result.incl(i)
+        from_files = true
+    if from_files: state.context.set_aside(@[key], state.context.arena.newObj())
+    elif state.context.lookupPath([key]) != InvalidNodeId:
+      state.context.hidden.incl(key)
+
+proc select_changes(state: State, files: seq[string], keys: seq[seq[string]],
+                    changed_keys: seq[seq[string]]): HashSet[int] =
+  ## Which of these content files to load: those that changed or are new, and
+  ## those that share a key with one that did. `a.yaml` replaces everything at
+  ## `a`, also what `a/b.yaml` had put there.
+  let content_dir = state.config.directories.content
+  var
+    changed = initHashSet[string]()
+    pending = changed_keys
+  for path in state.changed_content: changed.incl(path.normalizedPath)
+  for i, file in files:
+    let path = content_dir / file
+    if path.normalizedPath in changed: discard
+    elif not state.context.known_consumer("@load " & path) or
+         state.context.lookupPath(keys[i]) == InvalidNodeId: discard
+    elif path.getLastModificationTime >= state.content_stamp.get:
+      # Whoever listed the changes has missed it.
+      state.changed_content.add(path)
+    else: continue
+    result.incl(i)
+    pending.add(keys[i])
+  while pending.len > 0:
+    let key = pending.pop
+    for i, other in keys:
+      if i notin result and other.overlaps(key):
+        result.incl(i)
+        pending.add(other)
+        # What it puts back is new to the pages that read it.
+        state.changed_content.add(content_dir / files[i])
+
 proc run*(step: Step, state: State) =
   let
     content_dir = state.config.directories.content
@@ -116,11 +193,49 @@ proc run*(step: Step, state: State) =
   var stack = newKeyStack()
   stack.add_dotted_path(context_path_prefix)
 
+  var
+    files: seq[string]
+    keys: seq[seq[string]]
   for native in walk_dir_rec(content_dir, relative = true):
     let file = native.portable
     if file.matches(glob):
+      files.add(file)
+      stack.mark()
+      stack.add_file_path(file)
+      keys.add(stack.atoms)
+      stack.clear()
+
+  state.loads_changes_only = state.can_load_changes_only
+  var selected, for_scripts: HashSet[int]
+  if state.loads_changes_only:
+    var changed_keys: seq[seq[string]]
+    for path in state.changed_content:
+      if path.isRelativeTo(content_dir):
+        stack.mark()
+        stack.add_file_path(path.relative_to(content_dir))
+        changed_keys.add(stack.atoms)
+        stack.clear()
+    state.context.untracked:
+      selected = state.select_changes(files, keys, changed_keys)
+    for_scripts = state.set_script_keys_aside(keys)
+    # A file is compared with what it was when its Markdown is converted, not
+    # before. The outermost key of those that overlap is the one to set aside.
+    for i in toSeq(selected).sortedByIt(keys[it].len):
+      state.context.untracked:
+        if state.context.lookupPath(keys[i]) != InvalidNodeId:
+          state.context.set_aside(keys[i], state.context.arena.newObj())
+  else:
+    state.context.script_keys = @[]
+
+  for i, file in files:
+    if not state.loads_changes_only or i in selected or i in for_scripts:
       notice "Parsing: ", file
       state.parse(stack, content_dir / file, file)
+      # These went to nodes that no page has read yet. `settle_context` finds
+      # what is different about them.
+      if state.loads_changes_only and state.context.is_aside(keys[i]):
+        state.context.arena.clearTracking(
+          state.context.consumer("@load " & content_dir / file))
 
 proc loaded_key(state: State, absolute_path: string): seq[string] =
   ## The key a content file is loaded at, resolved the way run() loads it,

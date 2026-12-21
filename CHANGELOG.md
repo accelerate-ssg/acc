@@ -43,6 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A selective build loads only the content files that changed, and those that
+  share a key with them or that a script changed, instead of all of them. On an
+  1,800-page site a change to a stylesheet takes 0.7 seconds. See
+  [What is loaded](docs/builds.md#what-is-loaded).
+- A plain `acc build` starts from an empty context, so the cache no longer grows
+  with every build.
+- Editing one entry in a content file no longer renders the pages that show the
+  Markdown of the other entries.
 - Pages are written when the workflows are done, or before a step that may look
   for them as files, instead of one by one as they render. A page that
   `@postprocess` changes is written once instead of twice. A page that cannot
@@ -67,6 +75,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A page that shows what a `script:` step wrote is rendered again when that
+  changes. A selective build left it as it was.
+- Editing one of two content files that share a key, such as `shop.yaml` and
+  `shop/list.yaml`, renders the pages that read the other. A selective build
+  could leave them as they were.
 - `acc dev` does what a failed rebuild left undone. When a step failed, the
   pages of the steps after it kept their old content, also once the error was
   gone, until something they use was changed again. After a first build that

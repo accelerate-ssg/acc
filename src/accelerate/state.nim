@@ -76,6 +76,20 @@ type
     ## Narrow also without a previous build, on the caller's word that all
     ## but the changes is in the output directory.
     trust_output*: bool
+    ## When the changes of the last build that succeeded were looked for. The
+    ## context holds the content as it was then, with its Markdown converted.
+    ## None when that cannot be said, and everything has to be loaded.
+    content_stamp*: Option[Time]
+    ## Whether `@yaml` loaded only what changed in this build, and the keys of
+    ## the files it did load, which `@markdown` then has to convert.
+    loads_changes_only*: bool
+    loaded_keys*: seq[seq[string]]
+    ## A command has run in this build, or a script that runs commands or
+    ## writes files. Either may have written any of the site's files.
+    command_ran*: bool
+    ## What was loaded or written by scripts in this build differs from what
+    ## the last one had.
+    context_changed*: bool
 
     # ── The cache, see action/build.nim ──
     looked_for_previous*: bool

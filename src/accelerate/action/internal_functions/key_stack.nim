@@ -5,6 +5,12 @@ type
     atoms*: seq[string]
     marks: seq[int]
 
+proc overlaps*(a, b: seq[string]): bool =
+  ## Whether one key is the other, or inside it.
+  for i in 0 ..< min(a.len, b.len):
+    if a[i] != b[i]: return false
+  true
+
 proc newKeyStack*(): KeyStack =
   result.atoms = @[]
   result.marks = @[]

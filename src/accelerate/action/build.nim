@@ -65,6 +65,7 @@ proc load_context_cache(state: State) =
   state.has_previous_build = true
   state.build_id = id
   state.previous_stamp = some(loaded.get.stamp)
+  state.content_stamp = state.previous_stamp
   registerContentLoaders(state)
   notice "Continuing from the cached context of the previous build."
 
@@ -76,6 +77,7 @@ proc forget(state: State) =
   state.context.previous_outputs = outputs
   registerContentLoaders(state)
   state.has_previous_build = false
+  state.content_stamp = none(Time)
 
 proc continue_previous_build*(state: State) =
   ## Make the context that of the build whose output is there. The first time
@@ -129,6 +131,10 @@ proc start(state: State) =
   state.written_outputs.clear()
   state.removed_outputs = @[]
   state.tracked_scripts.clear()
+  state.loads_changes_only = false
+  state.loaded_keys = @[]
+  state.command_ran = false
+  state.context_changed = false
   state.render_filter = RenderFilter()
   state.render_filter_ready = false
   state.release()
@@ -184,6 +190,7 @@ proc produce(state: State) =
     else:
       warn "No workflows defined in config"
 
+  state.settle_context()
   state.write_pages()
   state.finish_lists()
 
@@ -203,6 +210,7 @@ proc keep_unfinished(state: State, changes: ChangeSet) =
   ## too. Those that did render are among them, since the steps after the one
   ## that failed have not seen them.
   let before = state.context.previous_outputs
+  state.settle_context()
   if not state.render_filter.all:
     state.compute_stale()
 
@@ -277,6 +285,9 @@ proc build*(state: State, changes: ChangeSet, found_at: Time): BuildResult =
       notice "No changes detected, nothing to build."
     else:
       producing = true
+      # Start afresh, so that nothing of what earlier builds have replaced is
+      # kept, in memory and in the cache.
+      if decision.full: state.forget()
       # Not from the decision, which stops at the first change that calls for
       # a full build. That one must not have the removed content either.
       for path in all_changes.removed:
@@ -288,9 +299,11 @@ proc build*(state: State, changes: ChangeSet, found_at: Time): BuildResult =
         notice "Removed template(s): ", decision.removed_sources.join( ", " )
       state.produce()
     state.save_context_cache(found_at)
+    state.content_stamp = some(found_at)
     state.unfinished = Unfinished()
   except Exception as e:
     result.message = e.msg
+    state.content_stamp = none(Time)
     if state.failures.len == 0:
       state.failures.add(BuildFailure(message: e.msg))
     state.write_what_rendered()
@@ -327,6 +340,7 @@ proc run*(state: State, workflow_name: string): BuildResult =
     state.build_id = ""
     state.config.remove_build_id()
     state.has_previous_build = false
+    state.content_stamp = none(Time)
     state.looked_for_previous = true
     runWorkflow(state, workflow)
     state.write_pages()

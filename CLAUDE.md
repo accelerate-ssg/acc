@@ -38,6 +38,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/render_paths.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/script_state.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/cached_content.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/log_entries.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/two_sites.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/output_modes.nim
@@ -254,6 +255,13 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   thread-local store that `with_git_files` sets while `run_workflow.nim` runs
   an engine, and puts back after it. What git answered is kept for one build,
   in `ContextStore.git`
+- A selective build loads only changed content (`can_load_changes_only` in
+  `yaml_loader.nim`). What it loads, converts and lets scripts change goes to
+  fresh nodes, while those the pages have read are set aside
+  (`ContextStore.set_aside`). `settle_context` in `render_filter.nim` then brings
+  the old nodes up to date before the first page step, so that only values that
+  differ in the end make a page stale. `test/cached_content.nim` compares such
+  builds with full ones
 
 **Template Engine** (`../pitchfork/`):
 - One bytecode VM with per-language frontends ("tines") under `pitchfork/tines/`
