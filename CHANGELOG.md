@@ -97,7 +97,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no build id.
 - Content files are parsed straight into the build context's store, without a
   JSON tree in between, and compared with what is loaded there node by node.
-  What they load and which pages a change renders are as before.
+  A selective build compares what it loaded with the last build's content the
+  same way, and asks once which pages its changes affect instead of once per
+  changed file. What is loaded and which pages a change renders are as before.
 
 ### Fixed
 
