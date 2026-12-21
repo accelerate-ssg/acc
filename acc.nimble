@@ -42,7 +42,7 @@ requires "https://github.com/accelerate-ssg/arena.git#v0.1.2"
 
 # The template engine: one bytecode VM with per-language frontends, backing
 # both the @liquid and @mustache modules.
-requires "https://github.com/accelerate-ssg/pitchfork.git#v0.4.2"
+requires "https://github.com/accelerate-ssg/pitchfork.git#v0.5.0"
 
 # The JavaScript engine: QuickJS-ng's C sources and a binding to them, compiled
 # into the binary.

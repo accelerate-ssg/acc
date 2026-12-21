@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Requires pitchfork 0.5.0, which shares compiled partials between renders and
+  reports the partials a render used. A Liquid filter registered under a name
+  already in use now fails, and `date_now` is gone.
 - A change to a Liquid partial renders the pages that include it instead of
   the whole site. Pages record every partial they ask for, nested ones, those
   named by a variable and those that were missing, so a new partial renders
