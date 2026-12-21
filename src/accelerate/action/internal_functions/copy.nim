@@ -23,7 +23,7 @@ proc run*(step: Step, state: State) =
   # actually transferred.
   var present: HashSet[string]
 
-  for absolute_path in walk_dir_rec( source_directory ):
+  proc consider(absolute_path: string) =
     let
         relative_path = absolute_path.relative_to( source_directory )
         destination_path = state.output_path(relative_path)
@@ -41,7 +41,7 @@ proc run*(step: Step, state: State) =
          destination_path.file_exists and
          get_file_size(destination_path) == get_file_size(absolute_path) and
          destination_path.get_last_modification_time >= absolute_path.get_last_modification_time:
-        continue
+        return
 
       if not destination_path.parent_dir.dir_exists():
         destination_path.parent_dir.create_dir()
@@ -54,6 +54,27 @@ proc run*(step: Step, state: State) =
       state.written_outputs.incl(relative_path)
       state.produced_outputs.incl(relative_path)
       state.pages.del(relative_path)
+
+  if state.has_previous_build and not state.render_filter.all:
+    # The build continues from the one whose output is there, and knows what
+    # changed since: only those files can need copying. The others are where
+    # that build put them, so walking the source directory and looking at
+    # each copy would find nothing more.
+    for (source, output) in state.context.previous_outputs:
+      if source == output and source.matches(glob) and
+         source notin state.changed_sources and
+         source notin state.removed_sources:
+        if output in state.produced_outputs:
+          # A page of this build is there now; the copy is to win, as it would.
+          consider(source_directory / source)
+        else:
+          present.incl(source)
+          state.routed_outputs.add((source, output))
+    for relative in state.changed_sources:
+      consider(source_directory / relative)
+  else:
+    for absolute_path in walk_dir_rec( source_directory ):
+      consider(absolute_path)
 
   # The same route-set diff render_filter does for pages, which copied assets
   # never got: this loop only ever visits files that still exist, and a build

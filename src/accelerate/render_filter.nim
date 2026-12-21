@@ -31,6 +31,7 @@ import ./state as state_module
 import arena_context_store
 import ./action/internal_functions/step_helpers
 import ./plugins/git_filter
+import ./change_set
 
 proc add_stale(state: State, stale: HashSet[uint32]) =
   ## Render the pages of these consumers.
@@ -100,6 +101,12 @@ proc compute_stale*(state: State) =
     let label = file_label(path)
     if state.context.known_consumer(label):
       stale.incl(state.context.arena.invalidatedBy(state.context.consumer(label)))
+
+  # Pages that asked for a partial a changed, new or removed file can stand for.
+  var keys: seq[string]
+  for path in state.changed_sources & state.removed_sources:
+    keys.add(state.config.partial_keys(path))
+  stale.incl(state.context.change_partials(keys))
 
   state.add_stale(stale)
 

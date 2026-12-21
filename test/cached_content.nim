@@ -292,6 +292,73 @@ suite "Loading only changed content":
     one.build(["content/posts.yaml"])
     check one.rendered == @["b.html"]
 
+  test "a partial change renders the pages that use it, also nested or by a variable":
+    write(root / "src/partials/head.html", "<h>{{ site.name }}</h>{% include 'partials/inner.html' %}")
+    write(root / "src/partials/inner.html", "[i]")
+    write(root / "src/partials/side.html", "(s)")
+    write(root / "src/index.liquid", "{% include 'partials/head.html' %} {{ site.name }}")
+    write(root / "src/about.liquid", "{% assign p = 'partials/side.html' %}{% include p %} {{ other.name }}")
+    write(root / "src/plain.liquid", "plain{% include 'partials/later.html' %}")
+    for file in walkDirRec(root / "src"):
+      setLastModificationTime(file, getTime() - 10.seconds)
+    proc rendered(site: Site): seq[string] = site.state.written_outputs.toSeq.sorted
+    var site = open()
+    check not site.build().failed
+    # A nested partial: only the page that includes the one that includes it.
+    write(root / "src/partials/inner.html", "[i2]")
+    site.build(["src/partials/inner.html"])
+    check site.rendered == @["index.html"]
+    check page("index.html") == "<h>first</h>[i2] first"
+    check_like_full()
+    # A partial named by a variable.
+    write(root / "src/partials/side.html", "(s2)")
+    site.build(["src/partials/side.html"])
+    check site.rendered == @["about.html"]
+    check_like_full()
+    # One that was missing appears, from a site opened from the cache.
+    site = open()
+    write(root / "src/partials/later.html", "!")
+    site.build(["src/partials/later.html"])
+    check site.rendered == @["plain.html"]
+    check page("plain.html") == "plain!"
+    check_like_full()
+    # And goes.
+    removeFile(root / "src/partials/later.html")
+    site.build([], ["src/partials/later.html"])
+    check site.rendered == @["plain.html"]
+    check_like_full()
+    # A partial no page uses renders nothing.
+    write(root / "src/partials/unused.html", "u")
+    site.build(["src/partials/unused.html"])
+    check site.rendered.len == 0
+    check_like_full()
+
+
+  test "only the assets that changed are copied":
+    write(root / "src/a.css", "a")
+    write(root / "src/b.css", "b")
+    write(root / "src/gone.css", "g")
+    for file in walkDirRec(root / "src"):
+      setLastModificationTime(file, getTime() - 10.seconds)
+    var site = open()
+    check not site.build().failed
+    write(root / "src/a.css", "a2")
+    write(root / "src/new.css", "n")
+    removeFile(root / "src/gone.css")
+    site = open()
+    site.build(["src/a.css", "src/new.css"], ["src/gone.css"])
+    check site.state.written_outputs.toSeq.sorted == @["a.css", "new.css"]
+    check site.state.removed_outputs == @["gone.css"]
+    check readFile(root / "public/a.css") == "a2"
+    check not fileExists(root / "public/gone.css")
+    check_like_full()
+    # The next build still knows every asset, though this one looked at two.
+    write(root / "src/b.css", "b2")
+    site.build(["src/b.css"])
+    check site.state.written_outputs.toSeq == @["b.css"]
+    check site.state.removed_outputs.len == 0
+    check_like_full()
+
   test "everything is loaded when a script runs before the Markdown or after a page":
     write(root / "scripts/count.js", "context.site.name = context.site.name + '!'")
     content("third.yaml", "name: third\n")

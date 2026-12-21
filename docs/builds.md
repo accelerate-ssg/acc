@@ -96,7 +96,17 @@ This applies to `--using=git`, `--using=mtime` and the rebuilds of
 | An entry removed from a list | The pages that read the list; the entry's page is deleted from `destination` |
 | A removed content file | The pages that read it; when it was an entry of a [directory collection](content.md#a-directory-as-a-collection), its page is deleted from `destination` |
 | A removed template | Nothing; its pages are deleted from `destination` |
-| A partial, `acc.yaml`, or any other file in the site, where the strategy sees it | Everything |
+| A Liquid partial, changed, new or removed | The pages that include it, also through another partial or by a name from a variable, and those that asked for it while it was missing |
+| An asset that `@copy` copies | That asset alone; the others are not looked at |
+| A Mustache partial, `acc.yaml`, or any other file in the site, where the strategy sees it | Everything |
+
+A partial is a file in a step's `partial_directories`, or any other file in
+`src` that a template step can include and that no `@copy` or template step
+takes as its own: an `.html` or `.liquid` file for `@liquid`, a `.mustache`
+file for `@mustache`.
+
+Since `@copy` trusts the change list, an asset deleted from `destination` by
+hand comes back with the next full build, not with a selective one.
 
 A content change is narrowed to the values that actually changed, so
 editing one post in a file of fifty re-renders that post's page and not the
