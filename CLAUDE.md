@@ -39,6 +39,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/script_state.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/cached_content.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/direct_loaders.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/log_entries.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/two_sites.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/output_modes.nim

@@ -1,5 +1,5 @@
-import std/[algorithm, json, options, os, sequtils, sets, strutils, times]
-import yaml/[tojson, native, parser]
+import std/[algorithm, json, options, os, sequtils, sets, strutils, tables, times]
+import yaml/[data, hints, native, parser, stream, tojson]
 import ../../logger
 import ../../portable_path
 
@@ -43,15 +43,216 @@ proc jsonToJson*(data: string): JsonNode =
 
 proc contentToJson*(path, data: string): JsonNode =
   ## Route by extension: .json takes the fast path, everything else is YAML.
+  ## No longer how content is loaded, see `contentToArena`; kept as what the
+  ## direct loaders are tested against.
   if path.toLowerAscii.endsWith(".json"): jsonToJson(data) else: yamlToJson(data)
+
+# ─── Loading straight into an arena ─────────────────────────────────────
+#
+# The loaders below build arena nodes from the parser's output, with no
+# JsonNode in between, and give the tree `fromJson(contentToJson(...))`
+# gives. Each container is created when it closes, at its exact size, so
+# its children have lower ids than it does and a repeated key leaves the
+# value it replaced behind, unreachable. That is why content is parsed into
+# an arena of its own (`loadContent`) and only then copied or merged into
+# the context.
+
+proc scalar_node(arena: var Arena, content: string, tag: Tag): NodeId =
+  ## NimYAML's `jsonFromScalar`, building an arena node: the tag decides the
+  ## type, and a plain scalar's type is guessed from its content.
+  var mapped: TypeHint
+  case tag
+  of yTagQuestionMark: mapped = guessType(content)
+  of yTagExclamationMark, yTagString: mapped = yTypeUnknown
+  of yTagBoolean:
+    case guessType(content)
+    of yTypeBoolTrue: mapped = yTypeBoolTrue
+    of yTypeBoolFalse: mapped = yTypeBoolFalse
+    else:
+      raise newException(YamlConstructionError, "Invalid boolean value: " & content)
+  of yTagInteger: mapped = yTypeInteger
+  of yTagNull: mapped = yTypeNull
+  of yTagFloat:
+    case guessType(content)
+    of yTypeFloat: mapped = yTypeFloat
+    of yTypeFloatInf: mapped = yTypeFloatInf
+    of yTypeFloatNaN: mapped = yTypeFloatNaN
+    else:
+      raise newException(YamlConstructionError, "Invalid float value: " & content)
+  else: mapped = yTypeUnknown
+
+  try:
+    case mapped
+    of yTypeInteger: arena.newInt(parseBiggestInt(content))
+    of yTypeFloat: arena.newFloat(parseFloat(content))
+    of yTypeFloatInf: arena.newFloat(if content[0] == '-': NegInf else: Inf)
+    of yTypeFloatNaN: arena.newFloat(NaN)
+    of yTypeBoolTrue: arena.newBool(true)
+    of yTypeBoolFalse: arena.newBool(false)
+    of yTypeNull: arena.newNull()
+    else: arena.newStr(content)
+  except ValueError as ve:
+    var e = newException(YamlConstructionError, "Cannot parse numeric value")
+    e.parent = ve
+    raise e
+
+type
+  YamlLevel = object
+    ## A sequence or mapping that has not ended yet.
+    map: bool
+    first: int        ## where its values start in YamlBuild.values
+    first_key: int    ## where its keys start in YamlBuild.keys (mappings)
+    expect_key: bool  ## a mapping's next scalar is a key
+    anchor: int       ## its slot in YamlBuild.targets, or -1
+
+  YamlBuild = object
+    levels: seq[YamlLevel]
+    values: seq[NodeId]
+      ## The values of the open containers, innermost last.
+    keys: seq[string]
+      ## The keys of the open mappings, innermost last: the path to the value
+      ## being read, for anything that wants to look at keys while loading.
+    anchors: Table[Anchor, int]
+      ## The slot in `targets` an anchor stands for. As in `constructJson`, an
+      ## anchor is known from where its container starts, and for the rest of
+      ## the stream, also in the documents after it.
+    targets: seq[NodeId]
+      ## InvalidNodeId while its container is still open.
+
+proc anchor(b: var YamlBuild, anchor: Anchor, node: NodeId): int =
+  if anchor == yAnchorNone: return -1
+  result = b.targets.len
+  b.targets.add(node)
+  b.anchors[anchor] = result
+
+proc add_value(b: var YamlBuild, node: NodeId, what: string) =
+  ## Put a finished node in the container it is in.
+  let top = b.levels.high
+  if b.levels[top].map:
+    if b.levels[top].expect_key:
+      raise newException(YamlConstructionError, what)
+    b.levels[top].expect_key = true
+  b.values.add(node)
+
+proc yamlToArena*(arena: var Arena, data: string): NodeId =
+  ## Parse YAML into a new subtree of the arena, from NimYAML's event stream,
+  ## and return its root: the tree `fromJson(yamlToJson(data))` gives, and
+  ## the same exceptions for what that rejects. A stream of several documents,
+  ## or of none, is an array of them.
+  ##
+  ## Three inputs give `yamlToJson` a tree with a nil or a cycle in it, which
+  ## `fromJson` crashes on: an alias of an anchor that was never defined, an
+  ## alias inside the container its anchor is on, and an alias of an anchor
+  ## on a whole document that is a scalar (`constructJson` does not record
+  ## that one). They raise YamlConstructionError here.
+  var
+    parser: YamlParser
+    b: YamlBuild
+    root = InvalidNodeId
+    docs: seq[NodeId]
+  parser.init()
+  var events = parser.parse(data)
+  try:
+    while true:
+      var event = events.next()
+      case event.kind
+      of yamlStartStream, yamlStartDoc: discard
+      of yamlEndStream: break
+      of yamlEndDoc:
+        docs.add(root)
+        root = InvalidNodeId
+      of yamlStartSeq, yamlStartMap:
+        let properties =
+          if event.kind == yamlStartSeq: event.seqProperties else: event.mapProperties
+        b.levels.add(YamlLevel(map: event.kind == yamlStartMap, first: b.values.len,
+                               first_key: b.keys.len, expect_key: true,
+                               anchor: b.anchor(properties.anchor, InvalidNodeId)))
+      of yamlEndSeq, yamlEndMap:
+        let level = b.levels.pop()
+        let count = b.values.len - level.first
+        var node: NodeId
+        if level.map:
+          node = arena.newObj(initialCap = count)
+          # objSet keeps a repeated key where it was first, with the last
+          # value, as the JsonNode's table does.
+          for i in 0 ..< count:
+            arena.objSet(node, b.keys[level.first_key + i], b.values[level.first + i])
+          b.keys.setLen(level.first_key)
+        else:
+          node = arena.newArr(initialCap = count)
+          for i in 0 ..< count:
+            arena.arrPush(node, b.values[level.first + i])
+        b.values.setLen(level.first)
+        if level.anchor >= 0: b.targets[level.anchor] = node
+        if b.levels.len == 0: root = node
+        else: b.add_value(node, "non-scalar as key not allowed in JSON")
+      of yamlScalar:
+        let properties = event.scalarProperties
+        if b.levels.len == 0:
+          root = arena.scalar_node(event.scalarContent, properties.tag)
+        elif b.levels[^1].map and b.levels[^1].expect_key:
+          # Keys are taken as they are written, whatever their type.
+          b.levels[^1].expect_key = false
+          b.keys.add(move event.scalarContent)
+          if properties.anchor != yAnchorNone:
+            raise newException(YamlConstructionError,
+                               "scalar keys may not have anchors in JSON")
+        else:
+          let node = arena.scalar_node(event.scalarContent, properties.tag)
+          b.add_value(node, "")
+          discard b.anchor(properties.anchor, node)
+      of yamlAlias:
+        let slot = b.anchors.getOrDefault(event.aliasTarget, -1)
+        if slot < 0:
+          raise newException(YamlConstructionError,
+                             "alias of an unknown anchor: " & $event.aliasTarget)
+        if b.targets[slot] == InvalidNodeId:
+          raise newException(YamlConstructionError,
+                             "alias inside the node it refers to: " & $event.aliasTarget)
+        if b.levels.len == 0:
+          raise newException(YamlConstructionError, "alias as a whole document")
+        # The same node twice: copying it out of this arena makes two.
+        b.add_value(b.targets[slot], "cannot use alias node as key in JSON")
+  except YamlStreamError as e:
+    # As loadToJson does: what the parser raised, not its wrapper.
+    if e.parent of YamlParserError: raise (ref YamlParserError)(e.parent)
+    raise
+  if docs.len == 1:
+    docs[0]
+  else:
+    let all = arena.newArr(initialCap = docs.len)
+    for doc in docs: arena.arrPush(all, doc)
+    all
+
+proc jsonToArena*(arena: var Arena, data: string): NodeId =
+  ## `jsonToJson` into an arena: the arena's JSON parser, and an empty or
+  ## whitespace-only file as an empty array.
+  if data.strip.len == 0:
+    return arena.newArr(initialCap = 0)
+  arena.loadJson(data)
+
+proc contentToArena*(arena: var Arena, path, data: string): NodeId =
+  ## Route by extension, as `contentToJson` does.
+  if path.toLowerAscii.endsWith(".json"): arena.jsonToArena(data)
+  else: arena.yamlToArena(data)
+
+proc loadContent*(path, data: string): tuple[arena: Arena, root: NodeId] =
+  ## Parse a content file into an arena of its own, which records nothing.
+  ## Copy or merge it into the context from there: what fails to parse then
+  ## leaves the context as it was.
+  result.arena = initArena()
+  result.arena.tracking = nil
+  result.root = result.arena.contentToArena(path, data)
 
 proc yamlLoad*(arena: var Arena, data: string, path: string): NodeId =
   ## Arena LoadProc for YAML content: a fresh subtree, every created node
-  ## tagged with the file's origin.
+  ## tagged with the file's origin. The nodes and their records are those
+  ## `fromJson(contentToJson(path, data))` makes.
+  let (content, root) = loadContent(path, data)
   let oid = arena.registerOrigin(sfYaml, path)
   arena.pushOrigin(oid)
   try:
-    result = arena.fromJson(contentToJson(path, data))
+    result = arena.copySubtree(content, root)
   finally:
     arena.popOrigin()
 
@@ -59,7 +260,7 @@ proc registerContentLoaders*(state: State) =
   ## Register the content loaders on the context's arena, so changed
   ## files can later be reloaded by extension without going through a
   ## step. One registration covers all three extensions; yamlLoad routes
-  ## .json to std/json internally via contentToJson.
+  ## .json to the arena's JSON parser internally via contentToArena.
   state.context.arena.registerLoader("yaml", @[".yml", ".yaml", ".json"], yamlLoad)
 
 proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: string) =
