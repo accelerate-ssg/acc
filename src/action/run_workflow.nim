@@ -4,31 +4,12 @@ import portable_path
 import logger
 import global_state
 import config
-import modules/script_runner/[types, loader, runner]
+import script/[engine, state_host]
 import action/internal_functions/[copy, yaml_loader, markdown_renderer]
 import action/internal_functions/step_helpers as sh
 import plugins/registry
 import workflow_condition
 import types/render_state/calculate
-
-const dynlibExts = [".dll", ".so", ".dylib"]
-
-proc initScriptRunners*() =
-  ## Scan script_runners/ directory and load available dynamic script runners.
-  let runnersDir = "script_runners"
-  if not runnersDir.dirExists:
-    debug "No script_runners/ directory found"
-    return
-
-  for kind, path in walkDir(runnersDir):
-    if kind in {pcFile, pcLinkToFile}:
-      let ext = splitFile(path).ext.toLowerAscii
-      if ext in dynlibExts:
-        let resolvedPath = if kind == pcLinkToFile: expandSymlink(path) else: path
-        if loadScriptRunner(resolvedPath):
-          notice "Loaded script runner: ", path
-        else:
-          warn "Failed to load script runner: ", path
 
 proc findWorkflow*(config: Config, name: string): Workflow =
   for wf in config.workflows:
@@ -88,35 +69,19 @@ proc runScriptStep(step: Step, state: State) =
 
   let ext = resolvedPath.splitFile.ext.toLowerAscii
   case ext:
-  of ".nims":
-    raise newException(ValueError,
-      "NimScript steps are not supported yet: " & resolvedPath)
-  else:
-    let scriptRunner = getScriptRunnerForFile(resolvedPath)
-    if scriptRunner == nil:
-      raise newException(ValueError,
-        "No script runner available for extension " & ext & ": " & resolvedPath)
-    let scriptContent = readFile(resolvedPath)
+  of ".js", ".mjs":
+    let engine = new_engine()
+    defer: engine.close()
     try:
-      scriptRunner.create()
-      # Scripts receive a materialized JsonNode snapshot of the context
-      # and mutate it in place through the pointer, as they always have.
-      # The mutations are merged back into the store after the run.
-      let contextJson = state.context.toJson
-      let contextPtr = cast[pointer](contextJson)
-      let result = scriptRunner.eval(scriptContent, contextPtr)
-      state.context.applyScriptChanges(contextJson)
-      debug "Script result: ", $result
-    except JSException as e:
-      if e.stacktrace != "":
-        error e.stacktrace
-      raise newException(CatchableError,
-        "JavaScript error in " & resolvedPath & ": " & e.msg)
-    except CatchableError as e:
-      raise newException(CatchableError,
-        "Error running script " & resolvedPath & ": " & e.msg)
-    finally:
-      scriptRunner.destroy()
+      let value = engine.run_script(resolvedPath, readFile(resolvedPath),
+                                    new_state_host(state.context, writable = true))
+      debug "Script result: ", $value
+    except ScriptError as e:
+      error e.stacktrace
+      raise
+  else:
+    raise newException(ValueError,
+      "Only .js and .mjs scripts can be run: " & resolvedPath)
 
 proc stepLabel(step: Step): string =
   if step.module != "": step.module

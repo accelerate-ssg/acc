@@ -42,6 +42,7 @@ expect posts/second.html "<h1>Second post</h1>"
 expect about.html "<title>SMOKE</title>"
 expect about.html '<nav><a href="/posts/first.html">First post</a><a href="/posts/second.html">Second post</a></nav>'
 expect about.html "<p>/about</p>"
+expect about.html "<p>2 posts: First post, Second post</p>"
 expect hej.html "<p>Hej</p>"
 
 # Liquid pages are rendered for what they read, so about.html, which does

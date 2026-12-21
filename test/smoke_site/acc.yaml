@@ -21,6 +21,7 @@ workflows:
         glob: '**/*.css'
       - module: '@yaml'
         glob: '**/*.{yml,yaml,json}'
+      - script: 'summary.js'
 
   - name: render
     steps:

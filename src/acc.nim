@@ -70,8 +70,6 @@ proc main() =
   if state.config.showMe != "":
     showMe(state.config.showMe)
 
-  initScriptRunners()
-
   case state.config.action:
   of ActionDev: state.dev_server()
   of ActionBuild:

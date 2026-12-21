@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory used with another output directory, and the build after one that
   failed, was interrupted, or ran with `--no-cache` or as `acc run`.
   `acc clean` removes the file.
+- JavaScript is built into acc: `.js` and `.mjs` script steps run on
+  [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.18.0, compiled into
+  the binary, so they need nothing installed and may use current JavaScript.
+- A script reads the build context as it asks for it instead of getting a copy
+  of all of it, and its changes are written in one go when it has ended. A
+  script that fails writes none of them.
 
 ### Changed
 
@@ -31,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after it took the rest for rendered. With `--no-cache` it still narrows.
 - The first build after upgrading is a full one, since the existing cache has
   no build id.
+
+### Removed
+
+- Script runner libraries, and with them the Duktape one. acc no longer looks
+  for a `script_runners/` directory, which can be deleted. Only `.js` and
+  `.mjs` files can be a `script:` step; use a `command:` for anything else.
 
 ## [0.3.0] - 2026-12-15
 
