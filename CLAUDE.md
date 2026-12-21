@@ -23,11 +23,18 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/action/internal_function
 # End-to-end: build test/smoke_site with a built binary and check its output
 test/smoke_site.sh ./acc
 
+# HTML post-processing
+for m in tags attrs document selector picture_sources page_host; do
+  nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/types/html/$m.nim
+done
+
 # Run standalone test suites
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/config.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/test_cli.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/render_paths.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/script_state.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/output_modes.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/build_ids.nim
 
@@ -101,6 +108,72 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   `test/path_router_spec.nim`
 - `file_list.nim` generates relative file paths from source directory with glob filtering
 
+**HTML post-processing** (`src/types/html/`):
+- `document.nim` - `tokenize` holds a rendered page as a flat array of
+  spans into the rendered buffer, with a parent index per token. Edits
+  are marks, not rewrites: a pass drops, writes a new value or inserts
+  markup, each is logged on its part, and `serialize` copies the source
+  between the logged edits in whole runs. Whatever no pass touched comes
+  out byte for byte, inside an edited tag too. The `dropped` flags are
+  read-only outside the module (`drop_token`, `drop_attributes`), since a
+  flag set behind the log would never be written out.
+  `serialize(minify = true)` walks every token instead, and writes
+  each tag afresh. The tokenizer and the name lookups are compiled without
+  runtime checks in a release build only, so run the tests without
+  `-d:release`: that is where a bad index is caught
+- Not a tree on purpose: Nim's `htmlparser` cannot round-trip a page
+  (it drops the doctype, reorders attributes and escapes script), and a
+  DOM allocates per element. A flat array gives ancestor queries as
+  integer hops and serializes byte for byte
+- A document is a small forest of **parts**: the page is part 0 and
+  every insertion is a part of its own, tokenized once when it was
+  handed over. So a later pass sees what an earlier one added — the URL
+  hasher rewrites a `srcset` another pass just wrote — and passes
+  compose in any order. A part's roots know which element they hang
+  under, so `parent_of` crosses the seam
+- An address is therefore a `Node` (part plus index), not an index, and
+  nothing a pass does moves one: a `Node` stays good for the life of the
+  document. `ordered` / `nodes` is the one definition of document order,
+  which both traversal and serializing read from
+- `insert` grows `tags_present` / `attrs_present` by what arrived. It
+  has to: those sets are what every bail-out tests, so leaving them
+  alone would make a pass skip the page before reaching the part
+- `tags.nim`, `attrs.nim` - the vocabularies, resolved to an enum at
+  parse time through a compile-time hash table, so later questions are
+  set membership tests. `VoidTags` is load-bearing: an element with no
+  end tag must never join the open-element stack, or the parent chain is
+  wrong for the rest of the page
+- `selector.nim` - CSS selectors over that forest, compiled once and run
+  per page. Type, `*`, id, class, attribute (all six operators),
+  compounds, grouping, descendant, child and `:not()`. Matching is right
+  to left and allocates nothing; a selector whose tags or attributes the
+  page lacks reads no tokens at all. The combinators walk `parent_of`,
+  so an element a pass inserted matches `picture > source` exactly as
+  one the template wrote does. Sibling combinators and the structural
+  pseudo-classes need three more fields on a token — see
+  `html-selectors.md`, which is the reference to update when adding to
+  the syntax
+- `picture_sources.nim` - the worked example of a pass: find every
+  `picture > img`, derive a URL per format from the img's `src` or
+  `srcset`, and insert a `<source>` for each in front of the img. The
+  caller says which derived files exist; the img is never touched, so a
+  page whose derived files never turned up still renders. What it
+  inserts is ordinary document, so the URL hasher reaches it whichever
+  order the two run in
+- `set_attribute` adds an attribute by copying the element's run of attrs
+  to the end of the part and appending to it, so everything that reads
+  attributes is unaffected. Its name goes at the end of the part's `src`,
+  past `page_len`, which is where the page itself stops
+- `page_host.nim` puts a `Document` behind `script/types.PageHost`, the
+  only thing a script engine sees of it. `@postprocess`
+  (`src/action/internal_functions/postprocess.nim`) reads each page this
+  build rendered, runs the step's scripts over one document and writes it
+  back if it changed. User documentation: `docs/modules.md`
+- `script/state_host.nim` is the same for the build context. A script's
+  reads are recorded under `@script <script> -> <output>`, which
+  `compute_stale` turns back into the page to render. An engine may cache
+  what it read for one `Pass.run` only: a hit on a later page would be a
+  read that page never recorded
 **Output** (`src/output.nim`, `src/build_id.nim`):
 - Every module that writes site output goes through `write_output` or
   `copy_output`, the only code that knows the output mode: `overwrite` (the
@@ -152,8 +225,9 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   loaded at run time
 - `types.nim` is the contract between the engine and acc, in plain Nim types:
   `StateHost` is the build context (`state_host.nim` implements it over the
-  arena), and `PageHost` a rendered page as a pass may touch it. Nothing in acc
-  runs passes yet. `engine.nim` knows JavaScript and nothing about either
+  arena), and `PageHost` a rendered page as a pass may touch it
+  (`types/html/page_host.nim`, for `@postprocess`). `engine.nim` knows
+  JavaScript and nothing about either
 - One engine is one runtime, kept for a whole step. A pass is a module whose
   default export is called per page. There is one `page` object per engine,
   and it and the elements reach the current host through the engine, so

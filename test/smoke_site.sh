@@ -43,6 +43,7 @@ expect about.html "<title>SMOKE</title>"
 expect about.html '<nav><a href="/posts/first.html">First post</a><a href="/posts/second.html">Second post</a></nav>'
 expect about.html "<p>/about</p>"
 expect about.html "<p>2 posts: First post, Second post</p>"
+expect about.html '</title><meta name="description" content="First">'
 expect hej.html "<p>Hej</p>"
 
 # Liquid pages are rendered for what they read, so about.html, which does
@@ -65,13 +66,26 @@ for page in posts/first.html posts/second.html; do
   fi
 done
 
-# An output directory whose id is not the cache's holds some other build, so
-# the same change renders everything.
-printf 'not the id of the cache' > "$public.build-id"
+# No template reads the tagline, only the script run over about.html. So
+# that page alone is rendered again, and the script run over it once more.
+git -C "$site" add -A
+git -C "$site" -c user.email=smoke@example.com -c user.name=smoke commit -qm changed
+printf 'tagline: Second\n' > "$site/content/brand.yaml"
+printf 'not rendered again' > "$public/hej.html"
 
 "$acc" build --using=git "$site"
 
 expect about.html "<p>/about</p>"
+expect about.html '</title><meta name="description" content="Second">'
+expect hej.html "not rendered again"
+
+# An output directory whose id is not the cache's holds some other build, so
+# the next build renders everything.
+printf 'not the id of the cache' > "$public.build-id"
+
+"$acc" build --using=git "$site"
+
+expect hej.html "<p>Hallå</p>"
 
 # With the ids agreeing again the next build is selective, and public.build-id
 # is an untracked file that does not count as a change.

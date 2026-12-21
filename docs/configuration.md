@@ -279,6 +279,15 @@ functions and `NaN` become `null`. A key that is deleted keeps the value it
 had, so set it to `null` to clear it. `context` can hold values but not
 getters, and it cannot be frozen.
 
+Scripts run by [`@postprocess`](modules.md#postprocess) have the same
+`context`, but cannot change it: an assignment there is a `TypeError`. They can
+only use it inside the function they export, where there is a page. What they
+read is what decides which pages are worked on again when the content changes,
+so read it anew for every page and do not keep parts of it in a variable
+outside the function. Using such a part for a later page is an error. Looping
+over a collection, or asking for its length or keys, makes the page depend on
+the whole collection, and reading one value makes it depend on that value.
+
 Each script step starts afresh: nothing but `context` is carried from one to the
 next.
 

@@ -12,7 +12,8 @@
 ##   changed templates      every page they expand to
 ##   changed content        the consumers invalidated by the files'
 ##                          loaders: "@page" consumers by output path,
-##                          and whole engines whose "@step" consumer is
+##                          the pages of "@script" consumers, and whole
+##                          engines whose "@step" consumer is
 ##                          stale (an engine that still reads the whole
 ##                          context cannot be narrowed)
 ##   route-set diff         pages that did not exist in the previous
@@ -68,6 +69,13 @@ proc compute_stale(state: State) =
       state.render_filter.pages.incl(label[6 .. ^1])
     elif label.startsWith("@step "):
       state.render_filter.modules_all.incl(label[6 .. ^1])
+    else:
+      # A script that read what changed while working on a page. The page is
+      # rendered again and so processed again, from a clean start.
+      let (script, output) = parse_script_label(label)
+      if output != "":
+        debug "Stale: ", output, ", for what ", script, " read"
+        state.render_filter.pages.incl(output)
     # "@router" staleness is covered by the route-set diff; "@load" and
     # "@file" consumers are writers, not pages.
 

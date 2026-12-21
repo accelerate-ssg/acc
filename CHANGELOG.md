@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A script reads the build context as it asks for it instead of getting a copy
   of all of it, and its changes are written in one go when it has ended. A
   script that fails writes none of them.
+- `@postprocess`, a module that runs JavaScript over the pages a build has
+  rendered: it selects elements with CSS selectors, reads and changes their
+  attributes and adds markup around them. Whatever no script touched is
+  written byte for byte as the template made it. The scripts read the build
+  context too, and a page is rendered again when something its script read
+  has changed.
 
 ### Changed
 
@@ -37,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after it took the rest for rendered. With `--no-cache` it still narrows.
 - The first build after upgrading is a full one, since the existing cache has
   no build id.
+
+### Fixed
+
+- A mapping given as a step option is loaded as data. It used to become one
+  string with the YAML library's own rendering of it.
 
 ### Removed
 
