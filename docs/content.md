@@ -49,6 +49,11 @@ and a list is a list, which routing can page over:
 A YAML file with several documents, separated by `---`, loads as a list of
 them. An empty file loads as an empty list.
 
+An alias (`*name`) loads as a copy of what its anchor (`&name`) is on. An alias
+of an anchor that is not defined, or one inside the node its own anchor is on,
+is an error. A file that does not load fails its step, and leaves the content it
+had loaded before as it was.
+
 ## A directory as a collection
 
 Because each directory is a level, a directory of files is a mapping keyed by

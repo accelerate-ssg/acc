@@ -244,3 +244,324 @@ suite "Direct loaders give the tree of the JsonNode path":
     if corpus_dirs().len > 0:
       check files > 0
       echo "  compared ", files, " files"
+
+# ─── Reconciling with the context ───────────────────────────────────────
+#
+# The loader merges what it parsed into the context arena to arena. Run it
+# beside the JsonNode path it replaced, `mergePath(key, contentToJson(...))`
+# as `parse` called it, over the same files, and compare the two contexts.
+
+import std/[random, tables, algorithm]
+import accelerate/state as state_module
+import accelerate/config
+import accelerate/portable_path
+import accelerate/types/context_store
+import accelerate/action/internal_functions/key_stack
+
+type Pair = object
+  dir: string
+  state: State          ## loaded by yaml_loader.run, as a build does
+  old: ContextStore     ## loaded the way parse did before
+
+proc content_extension(file: string): bool =
+  let lower = file.toLowerAscii
+  lower.endsWith(".yaml") or lower.endsWith(".yml") or lower.endsWith(".json")
+
+proc new_pair(name: string): Pair =
+  result.dir = getTempDir() / "acc_direct_loaders" / name / "content"
+  removeDir(result.dir)
+  createDir(result.dir)
+  result.state = State(config: Config(), context: newContextStore())
+  result.state.config.directories.content = result.dir
+  result.old = newContextStore()
+
+proc write(p: Pair, file, text: string) =
+  createDir((p.dir / file).parentDir)
+  writeFile(p.dir / file, text)
+
+proc load_old(p: Pair) =
+  for native in walkDirRec(p.dir, relative = true):
+    let file = native.portable
+    if not file.content_extension: continue
+    var stack = newKeyStack()
+    stack.mark()
+    stack.add_file_path(file)
+    let path = p.dir / file
+    discard p.old.track("@load " & path)
+    let origin = p.old.arena.registerOrigin(sfYaml, path)
+    p.old.arena.pushOrigin(origin)
+    try: p.old.mergePath(stack.atoms, contentToJson(path, readFile(path)))
+    finally:
+      p.old.arena.popOrigin()
+      p.old.untrack()
+
+proc load(p: Pair) =
+  tables.clear(p.state.source_texts)  # as at the end of a build
+  yaml_loader.run(Step(extraConfig: %*{"glob": "**/*.{yml,yaml,json}"}), p.state)
+  p.load_old()
+
+proc read_all(p: Pair, label: string) =
+  ## A page that reads everything, the same in both.
+  for ctx in [p.state.context, p.old]:
+    discard ctx.track(label)
+    discard ctx.arena.toJson(ctx.root)
+    ctx.untrack()
+
+type Record = (AccessKind, NodeId, uint32, uint32)
+
+proc records(a: Arena, writes: bool): seq[Record] =
+  for r in a.accesses:
+    if (r.kind == akWrite) == writes:
+      result.add((r.kind, r.nodeId, r.edge, r.consumerId))
+
+proc differences(p: Pair): seq[string] =
+  ## What tells the two contexts apart, other than the reads the loader
+  ## leaves out.
+  let a = p.old.arena
+  let b = p.state.context.arena
+  if $p.old.toJson != $p.state.context.toJson: result.add("toJson")
+  if a.nodes.len != b.nodes.len: result.add("node count")
+  else:
+    for i in 0 ..< a.nodes.len:
+      if not same_node(a.nodes[i], b.nodes[i]):
+        result.add("node " & $i)
+        break
+  if a.strings != b.strings: result.add("strings")
+  if a.entries != b.entries: result.add("entries")
+  if a.children != b.children: result.add("children")
+  if a.keyIndex != b.keyIndex: result.add("keyIndex")
+  if a.stringFreeList != b.stringFreeList: result.add("free list")
+  if a.origins != b.origins: result.add("origins")
+  if a.nodeOrigins != b.nodeOrigins: result.add("node origins")
+  if p.old.consumer_names != p.state.context.consumer_names: result.add("consumers")
+  if a.records(writes = true) != b.records(writes = true): result.add("writes")
+  let old_reads = a.records(writes = false)
+  let new_reads = b.records(writes = false)
+  if new_reads.len > old_reads.len or
+     not (new_reads.toHashSet <= old_reads.toHashSet):
+    result.add("reads the old path did not make")
+  for label in p.old.consumer_names:
+    if label.startsWith("@load "):
+      if a.invalidatedBy(p.old.consumer(label)) !=
+         b.invalidatedBy(p.state.context.consumer(label)):
+        result.add("stale for " & label)
+
+proc check_sequence(name: string, files: openArray[(string, seq[string])]) =
+  ## Load each file's versions in turn, all files at each step, with a page
+  ## reading everything in between, and compare after every step.
+  var p = new_pair(name)
+  var steps = 0
+  for (_, versions) in files: steps = max(steps, versions.len)
+  for i in 0 ..< steps:
+    for (file, versions) in files:
+      if i < versions.len:
+        if versions[i] == "<gone>": removeFile(p.dir / file)
+        else: p.write(file, versions[i])
+    p.load()
+    checkpoint name & ", step " & $i
+    check p.differences.len == 0
+    if p.differences.len > 0: echo "    ", p.differences
+    p.read_all("@page step " & $i)
+
+suite "Reconciling arena to arena, beside the JsonNode path":
+  test "a value changed":
+    check_sequence("value", [("posts.yaml", @[
+      "- slug: first\n  title: One\n- slug: second\n  title: Two\n",
+      "- slug: first\n  title: Renamed\n- slug: second\n  title: Two\n",
+      "- slug: first\n  title: Renamed\n- slug: second\n  title: Two\n",
+      "- slug: first\n  title: A much longer title than the slot it had\n- slug: second\n  title: ''\n",
+      "- slug: first\n  title: 1\n- slug: second\n  title: 1.5\n",
+      "- slug: first\n  title: 2\n- slug: second\n  title: -0.0\n",
+      "- slug: first\n  title: true\n- slug: second\n  title: ~\n"])])
+
+  test "keys added, removed and reordered":
+    check_sequence("keys", [("site.yaml", @[
+      "name: x\nurl: y\n", "name: x\nurl: y\nlang: sv\n", "url: y\nname: x\nlang: sv\n",
+      "url: y\nlang: sv\n", "url: y\nlang: sv\n", "nested: {a: 1, b: 2}\n",
+      "nested: {b: 2, a: 1}\n", "nested: {b: 3, a: 1, c: 0}\n"])])
+
+  test "arrays grown and shrunk":
+    check_sequence("arrays", [("list.yaml", @[
+      "[1, 2]", "[1, 2, 3]", "[1, 2, 3, 4, 5, 6, 7, 8, 9]", "[1]", "[]", "[[1], [2, 3]]",
+      "[[1, 2], [3]]", "[[1, 2], [3], {a: [x]}]", "[[1, 2], [3], {a: [x, y]}]"])])
+
+  test "kinds changed":
+    check_sequence("kinds", [("thing.yaml", @[
+      "a: 1", "a: x", "a: [x]", "a: {x: 1}", "a: ~", "[a]", "a", "{}", "a: {x: {y: [1]}}",
+      "a: {x: {y: 1}}", "a: {x: [{y: 1}]}"])])
+
+  test "files emptied and removed":
+    check_sequence("emptied", [
+      ("a.yaml", @["x: 1\n", "", "x: 2\n", "# nothing\n", "---\n", "x: 1\n"]),
+      ("b.json", @["{\"y\": [1, 2]}", "", "  \n", "{\"y\": [1]}", "{\"y\": []}", "[]"])])
+
+  test "files that share a key":
+    check_sequence("shared", [
+      ("shop.yaml", @["name: shop\n", "name: renamed\n", "name: renamed\n", "name: x\nlist: 1\n"]),
+      ("shop/list.yaml", @["title: list\n", "title: list\n", "title: other\nmore: 1\n", "title: l\n"])])
+
+  test "aliases, repeated keys, wide objects and multi-document files":
+    var wide, wider: string
+    for i in 0 ..< 40: wide.add("k" & $i & ": " & $i & "\n")
+    for i in 0 ..< 40: wider.add("k" & $i & ": " & $(i mod 7) & "\n")
+    check_sequence("yaml", [
+      ("alias.yaml", @["a: &x {b: [1, 2]}\nc: *x\n", "a: &x {b: [1, 3]}\nc: *x\nd: *x\n",
+                       "a: &x {b: [1, 3]}\nc: *x\nd: *x\n", "a: &x [1]\nc: *x\nd: *x\n"]),
+      ("dup.yaml", @["a: 1\nb: 2\na: 3\n", "a: 1\nb: 2\na: 4\n", "a: {x: 1}\nb: 2\na: [1]\n"]),
+      ("wide.yaml", @[wide, wider, wider & "extra: 1\n", wide]),
+      ("multi.yaml", @["--- a\n--- b\n", "--- a\n--- c\n--- d\n", "x: 1\n", "---\nx: 1\n--- y\n"])])
+
+  test "JSON files":
+    check_sequence("json", [("data.json", @[
+      "{\"a\": [1, 2.5, \"x\", true, null]}", "{\"a\": [1, 2.5, \"y\", false, null, {}]}",
+      "{\"a\": [1, 2.5]}", "{\"b\": 99999999999999999999999}", "[1, 2]", ""])])
+
+  test "random content and random changes":
+    var r = initRand(20261221)
+    proc scalar(): JsonNode =
+      case r.rand(5)
+      of 0: newJInt(r.rand(3))
+      of 1: newJFloat(float(r.rand(3)) / 2)
+      of 2: newJString(["a", "b", "", "a longer string value"][r.rand(3)])
+      of 3: newJBool(r.rand(1) == 0)
+      of 4: newJNull()
+      else: newJString($r.rand(1000))
+    proc tree(depth: int): JsonNode =
+      if depth <= 0 or r.rand(2) == 0: return scalar()
+      if r.rand(1) == 0:
+        result = newJArray()
+        for i in 0 ..< r.rand(4): result.add(tree(depth - 1))
+      else:
+        result = newJObject()
+        for i in 0 ..< r.rand(4): result[["a", "b", "c", "d", "e"][r.rand(4)]] = tree(depth - 1)
+    proc mutate(j: JsonNode, depth: int): JsonNode =
+      ## A copy with one random change somewhere, or several.
+      result = j.copy
+      case r.rand(9)
+      of 0: return tree(depth)
+      of 1: return scalar()
+      else: discard
+      case result.kind
+      of JArray:
+        if result.len > 0 and r.rand(2) == 0: result.elems.setLen(r.rand(result.len - 1))
+        elif r.rand(1) == 0: result.add(tree(depth))
+        if result.len > 0:
+          let i = r.rand(result.len - 1)
+          result.elems[i] = mutate(result.elems[i], depth - 1)
+      of JObject:
+        let keys = toSeq(result.keys)
+        if keys.len > 0 and r.rand(3) == 0: result.delete(keys[r.rand(keys.len - 1)])
+        elif r.rand(2) == 0: result[["a", "b", "c", "f"][r.rand(3)]] = tree(depth)
+        elif keys.len > 1 and r.rand(1) == 0:
+          var reordered = newJObject()
+          for k in keys.reversed: reordered[k] = result[k]
+          result = reordered
+        let left = toSeq(result.keys)
+        if left.len > 0:
+          let k = left[r.rand(left.len - 1)]
+          result[k] = mutate(result[k], depth - 1)
+      else: discard
+    for round in 0 ..< 40:
+      var versions: array[3, seq[string]]
+      var docs = [tree(4), tree(4), tree(4)]
+      docs[0] = %*{"x": docs[0]}  # a.yaml holds a mapping, so that a/b.yaml can go in it
+      for step in 0 ..< 8:
+        for f in 0 .. 2:
+          versions[f].add(if f == 0: docs[f].pretty else: $docs[f])
+          docs[f] = mutate(docs[f], 4)
+          if f == 0 and docs[0].kind != JObject: docs[0] = %*{"x": docs[0]}
+      check_sequence("random " & $round, [("a.yaml", versions[0]), ("a/b.yaml", versions[1]),
+                                          ("c.json", versions[2])])
+
+suite "Loading a file is all or nothing, and an unchanged one changes nothing":
+  type Snapshot = object
+    nodes: int
+    strings: seq[byte]
+    entries: seq[Entry]
+    children: seq[NodeId]
+    keyIndex: seq[uint32]
+    origins: seq[Origin]
+    sources: seq[string]
+    log: seq[AccessRecord]
+    cleared: Table[uint32, int]
+    consumers: seq[string]
+
+  proc snapshot(ctx: ContextStore): Snapshot =
+    Snapshot(nodes: ctx.arena.nodeCount, strings: ctx.arena.strings,
+             entries: ctx.arena.entries, children: ctx.arena.children,
+             keyIndex: ctx.arena.keyIndex, origins: ctx.arena.origins,
+             sources: ctx.arena.sources, log: ctx.arena.tracking.accesses,
+             cleared: ctx.arena.tracking.cleared, consumers: ctx.consumer_names)
+
+  proc same(a, b: Snapshot): bool =
+    a.nodes == b.nodes and a.strings == b.strings and a.entries == b.entries and
+      a.children == b.children and a.keyIndex == b.keyIndex and a.origins == b.origins and
+      a.sources == b.sources and a.log == b.log and a.cleared == b.cleared and
+      a.consumers == b.consumers
+
+  test "a file that does not parse leaves the context as it was":
+    for (file, good, bad, error) in [
+        ("posts.yaml", "- a: 1\n- b: [x, y]\n", "- a: 1\n- b: [x, y\n", "YamlParserError"),
+        ("posts.yaml", "- a: 1\n- b: [x, y]\n", "- a: 1\n- b: !!int x\n", "YamlConstructionError"),
+        ("posts.yaml", "- a: 1\n- b: [x, y]\n", "- a: 1\n- b: *nope\n", "YamlConstructionError"),
+        ("posts.json", "[{\"a\": 1}]", "[{\"a\": 1}, {\"b\": [1, 2}]", "JsonParsingError"),
+        ("posts.json", "[{\"a\": 1}]", "[{\"a\": 2}] trailing", "JsonParsingError")]:
+      var p = new_pair("all or nothing")
+      p.write(file, good)
+      p.load()
+      p.read_all("@page reader")
+      let before = p.state.context.snapshot
+      p.write(file, bad)
+      tables.clear(p.state.source_texts)
+      var raised = ""
+      try: yaml_loader.run(Step(extraConfig: %*{"glob": "**/*.{yml,yaml,json}"}), p.state)
+      except CatchableError as e: raised = $e.name
+      checkpoint file & ": " & bad
+      check raised == error
+      check same(before, p.state.context.snapshot)
+
+  test "reloading an unchanged file adds nothing and writes nothing":
+    var wide: string
+    for i in 0 ..< 40: wide.add("k" & $i & ": [" & $i & ", x]\n")
+    for (file, text) in [
+        ("posts.yaml", "- slug: first\n  tags: [a, b]\n  meta: {n: 1, f: 1.5, t: true, z: ~}\n"),
+        ("alias.yaml", "a: &x {b: [1, 2]}\nc: *x\n"),
+        ("wide.yaml", wide),
+        ("multi.yaml", "--- a\n---\nb: 1\n"),
+        ("data.json", "{\"a\": [1, 2.5, \"x\", true, null, {\"b\": []}]}"),
+        ("empty.json", "")]:
+      checkpoint file
+      var p = new_pair("no growth")
+      p.write(file, text)
+      p.load()
+      p.read_all("@page reader")
+      let ctx = p.state.context
+      let loader = ctx.consumer("@load " & p.dir / file)
+      proc others(log: seq[AccessRecord]): seq[AccessRecord] =
+        log.filterIt(it.consumerId != loader)
+      let before = ctx.snapshot
+      let log = ctx.arena.accesses.others
+      for i in 1 .. 5:
+        tables.clear(p.state.source_texts)
+        yaml_loader.run(Step(extraConfig: %*{"glob": "**/*.{yml,yaml,json}"}), p.state)
+        check ctx.arena.nodeCount == before.nodes
+        check ctx.arena.strings == before.strings
+        check ctx.arena.entries == before.entries
+        check ctx.arena.children == before.children
+        check ctx.arena.writeSet(loader).len == 0
+        check ctx.arena.accesses.others == log
+      check ctx.arena.invalidatedBy(loader).len == 0
+
+  test "NaN is written again on every load, as before, and still adds nothing":
+    var p = new_pair("nan")
+    p.write("n.yaml", "a: .nan\nb: 1\n")
+    p.load()
+    let nodes = p.state.context.arena.nodeCount
+    let strings = p.state.context.arena.strings
+    for i in 1 .. 3:
+      p.load()
+      check p.differences.len == 0
+      check p.state.context.arena.nodeCount == nodes
+      check p.state.context.arena.strings == strings
+      check p.state.context.arena.writeSet(
+        p.state.context.consumer("@load " & p.dir / "n.yaml")).len == 1

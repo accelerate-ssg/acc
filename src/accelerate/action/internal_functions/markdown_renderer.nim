@@ -55,6 +55,29 @@ proc for_each_leaf(node: JsonNode, callback: proc (path, content: string) {.clos
   else:
     callback(current_dotted_path, node.leaf_text)
 
+proc leaf_text(arena: Arena, node: NodeId): string =
+  ## As for the JsonNode the leaf converts to.
+  case arena.kind(node)
+  of nkString: arena.getStr(node)
+  of nkInt: $arena.getInt(node)
+  of nkBool: $arena.getBool(node)
+  of nkFloat: $arena.getFloat(node)
+  else: $arena.toJson(node)
+
+proc for_each_leaf(arena: Arena, node: NodeId, callback: proc (path, content: string) {.closure.},
+                   current_dotted_path: string) =
+  case arena.kind(node)
+  of nkObject:
+    for key, child in arena.objPairs(node):
+      arena.for_each_leaf(child, callback, current_dotted_path & "." & key)
+  of nkArray:
+    var index = 0
+    for child in arena.arrItems(node):
+      arena.for_each_leaf(child, callback, current_dotted_path & "[" & $index & "]")
+      inc index
+  else:
+    callback(current_dotted_path, arena.leaf_text(node))
+
 proc for_each_matching_member(node: JsonNode, step: Step, callback: proc (path, content: string) {.closure.},
                               current_dotted_path: string = "") =
   proc callback_if_matches(path: string, content: string) =
@@ -67,7 +90,8 @@ proc markdown_steps(state: state_module.State): seq[Step] =
     for step in workflow.steps:
       if step.module.strip == "@markdown": result.add(step)
 
-proc note_markdown_sources*(state: state_module.State, node: JsonNode, key: seq[string]) =
+proc note_markdown_sources*(state: state_module.State, arena: Arena, node: NodeId,
+                            key: seq[string]) =
   ## Called by `@yaml` with a file's content as it loads it at `key`: note the
   ## leaves some `@markdown` step will convert, so that step need not walk the
   ## whole context to find them. A later file loaded over the same path
@@ -80,7 +104,7 @@ proc note_markdown_sources*(state: state_module.State, node: JsonNode, key: seq[
       if step.matches(path, content):
         state.markdown_sources[path] = content
         return
-  node.for_each_leaf(note, "." & key.join("."))
+  arena.for_each_leaf(node, note, "." & key.join("."))
 
 proc noted_sources_hold(state: state_module.State, step: Step): bool =
   ## Whether the noted leaves are still there as they were loaded. A file that

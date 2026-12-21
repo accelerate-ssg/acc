@@ -1,9 +1,10 @@
 ## The build context, backed by an arena instead of a JsonNode tree.
 ##
-## JsonNode remains the exchange currency at the boundaries: values come in
-## as JsonNode (loaders, scripts) and go out as JsonNode (template engines,
-## the render state calculation), while the tree between those boundaries
-## lives in the arena. This is what later lets the arena track which
+## JsonNode remains the exchange currency at most boundaries: values come in
+## as JsonNode (scripts) and go out as JsonNode (template engines, the render
+## state calculation), while the tree between those boundaries lives in the
+## arena. Content files are parsed into an arena of their own and merged
+## from there (`mergePath` with an arena). This is what later lets the arena track which
 ## consumer read which node, and answer what a changed file invalidates.
 ##
 ## Two write semantics exist because two did before:
@@ -375,6 +376,112 @@ proc mergePath*(ctx: ContextStore, keys: openArray[string], value: JsonNode) =
   let existing = ctx.lookupPath(keys)
   if existing == InvalidNodeId or not ctx.mergeNode(existing, value, strict_keys = true):
     ctx.bindPath(keys, ctx.arena.fromJson(value))
+
+# ─── Reconciling with another tree in arena form ─────────────────────
+#
+# `mergeNode` with a JsonNode turned into arena nodes: the subtree it is
+# compared with is read from an arena, straight from its buffers and without
+# recording anything there. The context side is read and written as
+# `mergeNode` does, so the writes, their order and the buffers they leave are
+# the same; it records fewer reads, since what was read twice there is read
+# once here.
+#
+# Where `mergeNode` creates nodes with `fromJson`, the source node is either
+# copied with `copySubtree` (`adopt = false`, from another arena) or bound as
+# it is (`adopt = true`, from the context's own arena). Only object keys in
+# the same sequence merge (`strict_keys = true`).
+
+proc same_bytes(a: Arena, aOffset, aLen: uint32, b: ptr Arena, bOffset, bLen: uint32): bool {.inline.} =
+  aLen == bLen and
+    (aLen == 0 or equalMem(unsafeAddr a.strings[aOffset], addr b[].strings[bOffset], int(aLen)))
+
+proc source_key(src: ptr Arena, entry: Entry): string {.inline.} =
+  src[].readString(entry.keyOffset, entry.keyLen)
+
+template replacement(ctx: ContextStore, src: ptr Arena, sid: NodeId, adopt: static bool): NodeId =
+  when adopt: sid
+  else: ctx.arena.copySubtree(src[], sid)
+
+proc mergeFrom(ctx: ContextStore, id: NodeId, src: ptr Arena, sid: NodeId,
+               adopt: static bool): bool =
+  ## Reconcile the context node `id` with node `sid` of `src`, in place where
+  ## possible. False when the caller has to rebind: the kind changed, an
+  ## object's key sequence did, or an array shrank.
+  let k = ctx.arena.kind(id)
+  let s = src[].nodes[uint32(sid)]
+  case s.kind
+  of nkString:
+    if k != nkString: return false
+    let d = ctx.arena.nodes[uint32(id)]
+    if not same_bytes(ctx.arena, d.strOffset, d.strLen, src, s.strOffset, s.strLen):
+      # A copy, since the source can be the arena that is written.
+      let value = src[].readString(s.strOffset, s.strLen)
+      ctx.arena.setStr(id, value)
+    true
+  of nkInt:
+    if k != nkInt: return false
+    if ctx.arena.nodes[uint32(id)].intVal != s.intVal: ctx.arena.setInt(id, s.intVal)
+    true
+  of nkFloat:
+    if k != nkFloat: return false
+    # `!=`, as mergeNode compares: NaN is written again every time.
+    if ctx.arena.nodes[uint32(id)].floatVal != s.floatVal: ctx.arena.setFloat(id, s.floatVal)
+    true
+  of nkBool:
+    if k != nkBool: return false
+    if ctx.arena.nodes[uint32(id)].boolVal != s.boolVal: ctx.arena.setBool(id, s.boolVal)
+    true
+  of nkNull:
+    k == nkNull
+  of nkObject:
+    if k != nkObject: return false
+    if ctx.arena.objLen(id) != int(s.entryCount): return false
+    let d = ctx.arena.nodes[uint32(id)]
+    for i in 0'u32 ..< s.entryCount:
+      let a = ctx.arena.entries[d.entryOffset + i]
+      let b = src[].entries[s.entryOffset + i]
+      if not same_bytes(ctx.arena, a.keyOffset, a.keyLen, src, b.keyOffset, b.keyLen):
+        return false
+    for i in 0'u32 ..< s.entryCount:
+      let child = ctx.arena.objGetVal(id, int(i))
+      let entry = src[].entries[s.entryOffset + i]
+      if not ctx.mergeFrom(child, src, entry.valueNode, adopt):
+        ctx.arena.retireSubtree(child)
+        let fresh = ctx.replacement(src, entry.valueNode, adopt)
+        ctx.arena.objSet(id, src.source_key(entry), fresh)
+    true
+  of nkArray:
+    if k != nkArray: return false
+    let existing = ctx.arena.arrLen(id)
+    if int(s.childLen) < existing: return false
+    for i in 0 ..< existing:
+      let element = ctx.arena.arrGet(id, i)
+      let other = src[].children[s.childOffset + uint32(i)]
+      if not ctx.mergeFrom(element, src, other, adopt):
+        # One element changed shape: rebind that slot, not the array.
+        ctx.arena.retireSubtree(element)
+        let fresh = ctx.replacement(src, other, adopt)
+        ctx.arena.arrSet(id, i, fresh)
+    for i in existing ..< int(s.childLen):
+      let fresh = ctx.replacement(src, src[].children[s.childOffset + uint32(i)], adopt)
+      ctx.arena.arrPush(id, fresh)
+    true
+
+proc mergePathFrom(ctx: ContextStore, keys: openArray[string], src: ptr Arena,
+                   sid: NodeId, adopt: static bool) =
+  let existing = ctx.lookupPath(keys)
+  if existing == InvalidNodeId or not ctx.mergeFrom(existing, src, sid, adopt):
+    let fresh = ctx.replacement(src, sid, adopt)
+    ctx.bindPath(keys, fresh)
+
+proc mergePath*(ctx: ContextStore, keys: openArray[string], src: Arena, root: NodeId) =
+  ## `mergePath` of the subtree at `root` of another arena, such as one a
+  ## content file was parsed into: what it creates in the context is copied
+  ## from there. Gives the context what `mergePath(keys, src.toJson(root))`
+  ## gives, node for node and write for write, and records nothing in `src`.
+  if unsafeAddr(src) == unsafeAddr(ctx.arena):
+    raise newException(ValueError, "mergePath: the source is the context's own arena")
+  ctx.mergePathFrom(keys, unsafeAddr src, root, adopt = false)
 
 proc is_aside*(ctx: ContextStore, keys: openArray[string]): bool =
   ## Whether this key, or one that it is inside, is set aside.
