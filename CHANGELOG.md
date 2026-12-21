@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `acc dev` can forward requests under a path to another server, as a site's
+  web server does in production, configured under `dev_server.forward` in
+  `acc.yaml`. The request keeps its method, body and headers, `Host` and
+  `Origin` included, and a header can be added from an environment variable,
+  so a key stays out of the config.
 - JavaScript is built into acc: `.js` and `.mjs` script steps run on
   [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.18.0, compiled into
   the binary, so they need nothing installed and may use current JavaScript.

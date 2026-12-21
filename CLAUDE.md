@@ -45,6 +45,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/output_modes.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/build_ids.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/page_writes.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/commands.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/dev_forwards.nim
 
 # Run template engine tests (from the pitchfork/ directory)
 nim c -r -p:src src/liquid_lib.nim
@@ -92,6 +93,10 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   file watching. Binds before the initial build: `--port` is used exactly or
   the run stops, and without it the first free port at or above 1331 is
   taken, so several sites can be served at once
+- `src/acc/dev_server/forwards.nim` - `dev_server.forward` in acc.yaml: paths
+  the dev server passes on to another server, read from the config's
+  passthrough (`genericConfig`) at startup, since the library has no use for
+  them. `Host` and `Origin` pass through, as a production proxy's would
 - `action/build.nim` - One build, from a change list to a `BuildResult`: the
   cache, what can be narrowed, the "build" workflow (or all workflows), and what
   a failed build leaves for the next one in `state.unfinished`. Keeping the
