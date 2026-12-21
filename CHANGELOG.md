@@ -43,9 +43,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Requires pitchfork 0.5.0, which shares compiled partials between renders and
-  reports the partials a render used. A Liquid filter registered under a name
-  already in use now fails, and `date_now` is gone.
+- Requires arena_context_store 0.2.0. Clearing a page's records before it
+  is rendered no longer scans the access log, the cache is saved and loaded
+  as blocks of memory, and an object with many keys, such as a directory of
+  content files, finds a key through an index. A cold build of a site with
+  1,800 pages and 1,900 content files took 3.2 seconds and now takes 1.8. A
+  cache written by an earlier acc is ignored with a warning and written
+  again by the first build.
+- Requires pitchfork 0.6.0. Since 0.5.0 it shares compiled partials between
+  renders and reports the partials a render used; a Liquid filter registered
+  under a name already in use fails, and `date_now` is gone. 0.6.0 fixes
+  Liquid where it differed from Ruby Liquid, so some pages render
+  differently: `and` and `or` no longer bind tighter than comparisons,
+  `first` and `last` of nothing are nil, a comparison with nil is false
+  instead of an error, `date` keeps a time's own UTC offset, and an
+  include's parameters reach the includes nested in it. See pitchfork's
+  changelog for each.
 - A change to a Liquid partial renders the pages that include it instead of
   the whole site. Pages record every partial they ask for, nested ones, those
   named by a variable and those that were missing, so a new partial renders
