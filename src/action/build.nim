@@ -3,6 +3,7 @@ import std/[os, json, times, options, strutils]
 import logger
 import global_state
 import change_set
+import build_id
 import action/run_workflow
 import action/internal_functions/yaml_loader
 import types/render_state/file_list
@@ -12,15 +13,25 @@ proc cache_file(state: State): string =
   if state.config.directories.work == "": ""
   else: state.config.directories.work / "context.cache"
 
+proc has_context_cache*(state: State): bool =
+  state.config.useCache and state.cache_file != "" and
+    state.cache_file.fileExists
+
 proc load_context_cache*(state: State): Option[Time] =
   ## Continue from the persisted context of the previous build, if the
-  ## cache is enabled and present. Returns the previous build's stamp.
-  if not state.config.useCache or state.cache_file == "":
+  ## cache is enabled and present and describes what is in the output
+  ## directory. Returns the previous build's stamp.
+  if not state.has_context_cache:
+    return
+  let problem = state.config.build_id_problem
+  if problem != "":
+    notice "Ignoring the cached context: ", problem, "."
     return
   let loaded = loadCache(state.cache_file)
   if loaded.isSome:
     state.context = loaded.get.store
     state.has_previous_build = true
+    state.output_complete = true
     registerContentLoaders()
     notice "Continuing from the cached context of the previous build."
     result = some(loaded.get.stamp)
@@ -28,6 +39,9 @@ proc load_context_cache*(state: State): Option[Time] =
 proc save_context_cache*(state: State, stamp: Time) =
   if state.config.useCache and state.cache_file != "":
     state.context.saveCache(state.cache_file, stamp)
+    # The ids are still there when nothing needed building.
+    if state.output_complete and state.config.build_id_problem != "":
+      state.config.renew_build_id()
 
 proc write_manifest(state: State) =
   ## What this build produced and retired — exactly what a deploy needs
@@ -71,6 +85,12 @@ proc build*( state: State, source_files: seq[string] ) =
     debug "Creating directory ", dest_dir
     create_dir( dest_dir )
 
+  # From here on the output directory is neither the previous build's nor
+  # this one's.
+  let was_complete = state.output_complete
+  state.output_complete = false
+  state.config.remove_build_id()
+
   notice "Building..."
 
   try:
@@ -99,6 +119,7 @@ proc build*( state: State, source_files: seq[string] ) =
     set_current_dir( current_directory )
 
   state.write_manifest()
+  state.output_complete = was_complete or state.render_filter.all
   if state.rendered_outputs.len > 0 or state.removed_outputs.len > 0:
     notice "Rendered ", $state.rendered_outputs.len, " page(s), removed ",
       $state.removed_outputs.len

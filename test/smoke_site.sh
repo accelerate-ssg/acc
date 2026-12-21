@@ -65,6 +65,53 @@ for page in posts/first.html posts/second.html; do
   fi
 done
 
+# An output directory whose id is not the cache's holds some other build, so
+# the same change renders everything.
+printf 'not the id of the cache' > "$public.build-id"
+
+"$acc" build --using=git "$site"
+
+expect about.html "<p>/about</p>"
+
+# With the ids agreeing again the next build is selective, and public.build-id
+# is an untracked file that does not count as a change.
+printf 'not rendered again' > "$public/about.html"
+
+"$acc" build --using=git "$site"
+
+expect about.html "not rendered again"
+
+# A build that does not save the cache leaves nothing to continue from.
+"$acc" build --using=git --no-cache "$site"
+"$acc" build --using=mtime "$site"
+
+expect about.html "<p>/about</p>"
+
+# An output file that is also in a release is replaced, not written through.
+ln "$public/hej.html" "$work/released.html"
+chmod a-w "$work/released.html"
+printf 'greeting: Hejsan\n' > "$site/content/sv/general.yaml"
+
+"$acc" build "$site"
+
+expect hej.html "<p>Hejsan</p>"
+if ! grep -qF "<p>Hallå</p>" "$work/released.html"; then
+  echo "the build changed a file hardlinked to its output"
+  failed=1
+fi
+if [ -n "$(find "$public" -name '*.tmp')" ]; then
+  echo "temporary files were left in the output"
+  failed=1
+fi
+
+if "$acc" build --output sideways "$site" 2> "$work/error"; then
+  echo "an unknown --output was accepted"
+  failed=1
+elif ! grep -q "expected rename or overwrite" "$work/error"; then
+  echo "an unknown --output did not name the valid ones"
+  failed=1
+fi
+
 if [ "$failed" -ne 0 ]; then
   exit 1
 fi
