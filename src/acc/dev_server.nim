@@ -25,7 +25,7 @@ import ../accelerate/logger
 import ../accelerate/portable_path
 import ./fswatch
 
-import ./dev_server/mime_types
+import ./dev_server/[forwards, mime_types]
 
 const
   reload_script = static_read "dev_server/force_reload.js"
@@ -226,12 +226,31 @@ proc process_request( request: Request, root_dir: string, source_root: string ) 
 
   await request.respond(status, content, headers)
 
-proc handle_request( root_dir: string, source_root: string ): (proc( request: Request) {.async, gcsafe.}) =
+proc handle_request( root_dir: string, source_root: string,
+                     forwards: seq[Forward] ): (proc( request: Request) {.async, gcsafe.}) =
   return proc(request: Request) {.async, gcsafe.} =
     if request.url.path == "/ws":
       await process_websocket(request)
-    else:
-      await process_request(request, root_dir, source_root)
+      return
+    for forward in forwards:
+      if forward.matches(request.url.path):
+        await request.pass_on(forward)
+        return
+    await process_request(request, root_dir, source_root)
+
+proc read_forwards(site: Site): seq[Forward] =
+  ## Read once, at startup: a changed forward or variable takes a restart.
+  try:
+    result = read_forwards(site.config.genericConfig)
+  except ForwardError as e:
+    error e.msg
+    quit(1)
+  for forward in result:
+    info "Forwarding ", forward.describe
+    let missing = forward.unset
+    if missing.len > 0:
+      warn "Set ", missing.join(", "), " to forward ", forward.describe,
+        "; until then its requests are answered with 502."
 
 proc rebuild(changed, removed: seq[string]) {.gcsafe.} =
   ## Rebuild for a batch of watcher events — selectively, through the
@@ -356,6 +375,7 @@ proc dev_server*( served: Site, port: Option[int] ) =
 
   randomize()
 
+  let forwards = site.read_forwards()
   let bound_port = server.bind_port(port)
 
   # Sized from the message: the port is not a fixed four digits.
@@ -394,6 +414,6 @@ proc dev_server*( served: Site, port: Option[int] ) =
   createThread(watcherThread, watch, addr watcherConfig)
 
   waitFor all(
-    server.accept_requests(handle_request(server_root_dir, source_root)),
+    server.accept_requests(handle_request(server_root_dir, source_root, forwards)),
     watch_for_changes(watcherConfig.channel)
   )
