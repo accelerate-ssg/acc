@@ -39,6 +39,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/script_state.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/cached_content.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/direct_loaders.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/log_entries.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/two_sites.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/output_modes.nim
@@ -249,8 +250,9 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   in `ContextStore.files` — an object detached from the context root, so no
   template or whole-context read sees it — each written by an `@file <path>`
   consumer and read under the rendering page's consumer. `compute_stale` in
-  `render_filter.nim` refreshes the shas of changed files and queries those
-  writers with `invalidatedBy`, as it does `@load` writers for content
+  `render_filter.nim` refreshes the shas of changed files, then asks
+  `invalidatedBy` once for those writers and the `@load` writers of changed
+  content together
 - A Liquid filter is given no state. `git_object_id` finds its site through a
   thread-local store that `with_git_files` sets while `run_workflow.nim` runs
   an engine, and puts back after it. What git answered is kept for one build,
@@ -260,8 +262,13 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   fresh nodes, while those the pages have read are set aside
   (`ContextStore.set_aside`). `settle_context` in `render_filter.nim` then brings
   the old nodes up to date before the first page step, so that only values that
-  differ in the end make a page stale. `test/cached_content.nim` compares such
-  builds with full ones
+  differ in the end make a page stale: `put_back` merges the fresh nodes into
+  them and binds a fresh node where an old one has to go. `test/cached_content.nim`
+  compares such builds with full ones
+- Content is parsed into an arena of its own (`loadContent`) and merged into the
+  context from there (`mergePath` with an arena, in `context_store.nim`), so a
+  file that does not parse changes nothing. `test/direct_loaders.nim` runs it
+  beside the JsonNode path it replaced
 
 **Template Engine** (`../pitchfork/`):
 - One bytecode VM with per-language frontends ("tines") under `pitchfork/tines/`
