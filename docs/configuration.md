@@ -333,6 +333,12 @@ number, a list or a mapping, is left as written, `${...}` included. In a
 `command` the shell then reads it as an environment variable, which is
 usually unset, so `echo ${count}` with `count: 3` prints an empty line.
 
+## The development server
+
+`dev_server` configures `acc dev` and nothing else. `dev_server.forward`
+passes requests under a path on to another server; see
+[builds](builds.md#forwarding-to-another-server).
+
 ## Older configs
 
 A config with no `workflows` but a top-level `build:` list is the format from

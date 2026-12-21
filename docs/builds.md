@@ -37,6 +37,47 @@ again on the next change. That build also does what the failed one left
 undone. After a first build that failed, everything is built each time until
 one succeeds.
 
+### Forwarding to another server
+
+A site whose pages call a service on their own origin, such as `/api/`,
+which its web server passes on to that service in production, can have
+`acc dev` do the same. `dev_server.forward` in `acc.yaml` lists the paths
+and where they go:
+
+```yaml
+dev_server:
+  forward:
+    - path: "/api/"
+      to: "http://127.0.0.1:3000"
+      headers:
+        Service-Key: { env: SERVICE_KEY }
+        Api-Version: "2"
+```
+
+A request whose path is `path` or under it is sent to `to` instead of being
+answered from `destination`: `/api/orders?page=2` goes to
+`http://127.0.0.1:3000/api/orders?page=2`. `to` is an `http://` server,
+with no path of its own. A path matches whole segments, so `/api/` does not
+catch `/apiary`, and the first entry that matches is used.
+
+The request keeps its method, body and headers, `Host` and `Origin`
+included, so the service sees the address the browser used. Each header
+under `headers` is added, and replaces one the browser sent under the same
+name. `{ env: NAME }` takes its value from an environment variable when
+`acc dev` starts, which keeps a key out of `acc.yaml`:
+
+```sh
+SERVICE_KEY=... acc dev
+```
+
+What the service answers goes back to the browser as it is, redirects
+included, once all of it has arrived: a response that streams, such as
+server-sent events, does not get through, and a service that never finishes
+answering leaves the browser waiting. While a variable a header needs is
+unset, or the service cannot be reached, the browser gets a 502 that says
+which, and the terminal says it too.
+`acc build` ignores the section.
+
 `/about:context` returns the whole build context as JSON, which shows what
 the content files loaded as and the paths templates and routing can use:
 
