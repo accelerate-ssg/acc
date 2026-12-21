@@ -95,6 +95,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after it took the rest for rendered. With `--no-cache` it still narrows.
 - The first build after upgrading is a full one, since the existing cache has
   no build id.
+- Content files are parsed straight into the build context's store, without a
+  JSON tree in between, and compared with what is loaded there node by node.
+  What they load and which pages a change renders are as before.
 
 ### Fixed
 
@@ -118,6 +121,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   builds everything.
 - A mapping given as a step option is loaded as data. It used to become one
   string with the YAML library's own rendering of it.
+- A YAML content file with an alias of an anchor that is not defined, or an
+  alias inside the node its own anchor is on, fails the build with an error.
+  acc used to crash on it.
 
 ### Removed
 

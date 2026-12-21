@@ -266,26 +266,22 @@ proc registerContentLoaders*(state: State) =
 proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: string) =
   stack.mark()
   stack.add_file_path(relative_path)
-  state.loaded_keys.add(stack.atoms)
+  let key = stack.atoms
+  stack.clear()
+  state.loaded_keys.add(key)
   # The render pass binds these keys per page, so a file loaded at one of
   # them is shadowed in every template. Loading it anyway keeps the build
   # working for anything reading it by a longer path, but the file is not
   # reachable under its own name.
-  if stack.atoms.len == 1 and stack.atoms[0] in RESERVED_CONTEXT_KEYS:
+  if key.len == 1 and key[0] in RESERVED_CONTEXT_KEYS:
     warn "Content file ", relative_path, " binds the reserved context key '",
-      stack.atoms[0], "'; templates will see the value the render pass ",
+      key[0], "'; templates will see the value the render pass ",
       "sets there instead. Rename the file or nest it under a directory."
-  # One consumer per file: its write set is what a change to this file
-  # invalidates. Loading merges into any subtree already bound at the
-  # path, so on a reload only the nodes that actually changed in the
-  # file register as written — one edited post implicates one post's
-  # readers, not the whole file's.
-  discard state.context.track("@load " & absolute_path)
-  let origin = state.context.arena.registerOrigin(sfYaml, absolute_path)
-  state.context.arena.pushOrigin(origin)
+  # The file is parsed into an arena of its own first, so one that does not
+  # parse leaves the context as it was.
+  var content: tuple[arena: Arena, root: NodeId]
   try:
-    let content = state.read_source(absolute_path)
-    state.context.mergePath(stack.atoms, contentToJson(absolute_path, content))
+    content = loadContent(absolute_path, state.read_source(absolute_path))
   except IOError:
     fatal "Error reading file ", absolute_path
     raise
@@ -301,10 +297,23 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
   except CatchableError:
     fatal "Unknown exception!"
     raise
+  # One consumer per file: its write set is what a change to this file
+  # invalidates. Loading merges into any subtree already bound at the
+  # path, so on a reload only the nodes that actually changed in the
+  # file register as written — one edited post implicates one post's
+  # readers, not the whole file's.
+  discard state.context.track("@load " & absolute_path)
+  let origin = state.context.arena.registerOrigin(sfYaml, absolute_path)
+  state.context.arena.pushOrigin(origin)
+  try:
+    state.context.mergePath(key, content.arena, content.root)
+  except CatchableError:
+    # Such as a key inside one that holds a scalar.
+    fatal "Unknown exception!"
+    raise
   finally:
     state.context.arena.popOrigin()
     state.context.untrack()
-    stack.clear()
 
 proc can_load_changes_only(state: State): bool =
   ## Whether the context holds the content as `@yaml` and `@markdown` left it,
