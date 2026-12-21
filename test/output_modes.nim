@@ -1,13 +1,12 @@
 ## Tests for writing output files: overwriting in place, and writing beside
 ## the target and renaming over it.
 
-import std/[unittest, os, sequtils, strutils, times]
+import std/[unittest, os, sequtils, sets, strutils, times]
 
-import config
-import state as state_module
-import output
-from global_state import nil
-import action/internal_functions/copy
+import accelerate/config
+import accelerate/state as state_module
+import accelerate/output
+import accelerate/action/internal_functions/copy
 
 proc site_state(root: string, mode: OutputMode): State =
   result = State(config: Config(outputMode: mode), context: newContextStore())
@@ -69,17 +68,20 @@ suite "Output modes":
       check not fileExists(public / "gone.css")
 
     test name & " lets @copy skip what has not changed":
-      global_state.state = site_state(root, mode)
+      let state = site_state(root, mode)
       let step = Step(module: "@copy")
-      copy.run(step)
-      check global_state.state.rendered_outputs == @["site.css"]
-      copy.run(step)
-      check global_state.state.rendered_outputs == @["site.css"]
+      # Every run as in a build of its own.
+      proc copied(): seq[string] =
+        state.written_outputs.clear()
+        state.produced_outputs.clear()
+        copy.run(step, state)
+        state.written_outputs.toSeq
+      check copied() == @["site.css"]
+      check copied().len == 0
 
       writeFile(source, "css v2!")
       setLastModificationTime(source, getTime() + initDuration(seconds = 5))
-      copy.run(step)
-      check global_state.state.rendered_outputs == @["site.css", "site.css"]
+      check copied() == @["site.css"]
       check readFile(asset) == "css v2!"
 
   test "overwrite writes through to a hardlink":

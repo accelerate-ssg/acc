@@ -1,9 +1,9 @@
 # Legacy (pre-0.2) config conversion and path grammar.
 import std/[unittest, json, sequtils, sugar]
-import config
-import types/render_state
-import types/render_state/file_router
-import page_context
+import accelerate/config
+import accelerate/types/render_state
+import accelerate/types/render_state/file_router
+import accelerate/page_context
 
 suite "legacy config conversion":
   const LEGACY = """

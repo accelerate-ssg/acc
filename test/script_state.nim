@@ -3,12 +3,12 @@
 
 import std/[json, options, os, sets, tempfiles, times, unittest]
 
-import config
-import state as state_module
-import render_filter
-import plugins/git_filter
-import script/types
-import script/state_host
+import accelerate/config
+import accelerate/state as state_module
+import accelerate/render_filter
+import accelerate/plugins/git_filter
+import accelerate/script/types
+import accelerate/script/state_host
 
 suite "the state a script sees":
   setup:

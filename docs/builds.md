@@ -33,7 +33,9 @@ It watches `src` and `content`. Saving several files at once gives one
 rebuild. A change to `acc.yaml` is not picked up; restart `acc dev` for that.
 
 If a build fails, the server keeps serving what was last built and tries
-again on the next change.
+again on the next change. That build also does what the failed one left
+undone. After a first build that failed, everything is built each time until
+one succeeds.
 
 `/about:context` returns the whole build context as JSON, which shows what
 the content files loaded as and the paths templates and routing can use:
@@ -135,8 +137,35 @@ clears the read-only flag of its other hardlinks.
 The new file has the name of the target with `.tmp` added, and is deleted if
 writing fails. Only a build that is killed can leave one behind.
 
-The mode covers what `@copy`, `@liquid` and `@mustache` write. A `command:`
-or `script:` step writes its own files, in its own way.
+The mode covers the pages and what `@copy` copies. A `command:` or `script:`
+step writes its own files, in its own way.
+
+### When pages are written
+
+Rendered pages are kept in memory, where `@postprocess` changes them, and
+written when the workflows are done. Each page is written once, and a build
+needs memory for the pages it renders.
+
+They are written earlier when something may look for them in `destination`:
+
+- before a `command:` or `script:` step, which can then read and change them as
+  files. A later `@postprocess` reads a page from there, and writes it again if
+  it changes it
+- before a workflow whose `if:` tests for a file or a directory
+- before a template or `@yaml` step that reads from a directory inside
+  `destination` or around it, such as a partial directory
+
+So put commands that do not need the pages before the steps that render them.
+
+Templates, partials, content files and scripts are read once per build, however
+many steps use them. After a `command:` or `script:` step, those whose
+modification time or size has changed are read again. A command that changes a
+file and keeps both, as `cp -p` can, is not noticed until the next build.
+
+When two steps produce the same path, the last one wins. A build that fails
+still writes the pages that did render. A page that cannot be written fails the
+build, also when the step after it has `on_failure: continue`, and the next
+build renders it again.
 
 ## Build cache
 
@@ -175,7 +204,9 @@ missing, it says why and builds everything, whatever `--using` asks for:
 Both files are deleted when a build starts. The next build is therefore a
 full one after a build that failed or was interrupted, after
 `--no-cache`, and after `acc run`. The rebuilds of a running `acc dev`
-continue from memory instead. Like any build without the cache, that full
+continue from memory instead, also after one that failed. They look at the
+ids too: when `acc build` has built the same directories meanwhile, `acc dev`
+continues from that, and after `acc run` or `acc clean` it builds everything. Like any build without the cache, that full
 build deletes no stale pages or assets.
 
 `--using=git` also builds everything when there is no cache yet. With

@@ -1,6 +1,6 @@
-import unittest, os, json, options
+import unittest, os, strutils
 
-import config
+import accelerate/config
 
 # ============================================================================
 # CLI helper function tests
@@ -26,6 +26,37 @@ suite "resolveDir":
   test "parent-relative paths are normalized":
     let result = resolveDir("/root/sub", "../other")
     check result == "/root/other"
+
+  test "an absolute path is kept":
+    check resolveDir("/root", "/srv/../output/") == "/output"
+
+suite "read_config":
+  setup:
+    let root = getTempDir() / "acc_read_config_test"
+    createDir(root)
+    writeFile(root / "acc.yaml", "directories:\n  src: src\n  work: /var/work\n")
+
+  teardown:
+    removeDir(root)
+
+  test "every directory is absolute, and an override goes first":
+    let dirs = read_config(root, "acc.yaml", Directories(destination: "out", build: "/b")).directories
+    check dirs.root == root
+    check dirs.src == root / "src"
+    check dirs.work == "/var/work"
+    check dirs.destination == root / "out"
+    check dirs.build == "/b"
+    check dirs.content == ""
+
+  test "a missing or malformed file is an error that names it":
+    expect SiteError: discard read_config(root, "other.yaml")
+    check read_config(root, "other.yaml", required = false).directories.src == ""
+    writeFile(root / "acc.yaml", "directories: [a]\n")
+    try:
+      discard read_config(root, "acc.yaml")
+      check false
+    except SiteError as e:
+      check root / "acc.yaml" in e.msg
 
 
 # ============================================================================
@@ -75,20 +106,6 @@ manifest_version: v1
     check config.directories.src == ""
     check config.directories.destination == ""
     check config.directories.content == ""
-
-  test "log level default is lvlAll (0) from empty config":
-    let config = loadConfig("""
-manifest_version: v1
-""")
-    # Config object initializes logLevel to default enum value (0 = lvlAll)
-    check config.logLevel == lvlAll
-
-  test "action default is ActionNone from empty config":
-    let config = loadConfig("""
-manifest_version: v1
-""")
-    check config.action == ActionNone
-
 
 suite "Step kind determination":
 

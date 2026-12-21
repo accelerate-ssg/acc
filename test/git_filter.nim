@@ -1,12 +1,17 @@
 ## Tests for the git_object_id Liquid filter and the file dependencies it
 ## records for selective builds.
 
-import std/[unittest, os, osproc, strutils, json, sets, times, options]
+import std/[unittest, os, osproc, strutils, json, sets, tables, times, options]
 
 import pitchfork/liquid_lib
 import arena_context_store
-import plugins/git_filter
-import types/context_store
+import accelerate/plugins/git_filter
+import accelerate/types/context_store
+
+proc start_build(store: ContextStore, root: string) =
+  ## As a build does, and then stay in the step, where the filter can be used.
+  reset_git_lookup(store, root)
+  discard swap_current(store)
 
 proc run(command: string): string =
   let (output, code) = execCmdEx(command)
@@ -40,7 +45,7 @@ suite "git_object_id":
   setup:
     let repo = scratchRepo()
     let store = newContextStore()
-    reset_git_lookup(store, repo)
+    start_build(store, repo)
 
   test "a file reports its object id in the checked-out commit":
     let sha = git_object_id("site/src/assets/fonts.css")
@@ -62,7 +67,7 @@ suite "git_object_id":
     let before = git_object_id("site/src/assets/fonts.css")
     writeFile(repo / "site" / "src" / "assets" / "main.css", "main v2")
     commit(repo, "main v2")
-    reset_git_lookup(store, repo)
+    start_build(store, repo)
     check git_object_id("site/src/assets/fonts.css") == before
 
   test "a commit changing the file is seen after a reset":
@@ -72,14 +77,14 @@ suite "git_object_id":
     # Cached within a build...
     check git_object_id("site/src/assets/fonts.css") == before
     # ...fresh in the next one.
-    reset_git_lookup(store, repo)
+    start_build(store, repo)
     check git_object_id("site/src/assets/fonts.css") == sha_of(repo, "site/src/assets/fonts.css")
     check git_object_id("site/src/assets/fonts.css") != before
 
   test "uncommitted edits do not change the sha":
     let before = git_object_id("site/src/assets/fonts.css")
     writeFile(repo / "site" / "src" / "assets" / "fonts.css", "dirty")
-    reset_git_lookup(store, repo)
+    start_build(store, repo)
     check git_object_id("site/src/assets/fonts.css") == before
 
   test "a shallow clone gives the same shas as the full repository":
@@ -89,7 +94,7 @@ suite "git_object_id":
     check run("git -C " & shallow & " rev-parse --is-shallow-repository") == "true"
     let full_fonts = git_object_id("site/src/assets/fonts.css")
     let full_dir = git_object_id("site/src/assets")
-    reset_git_lookup(store, shallow)
+    start_build(store, shallow)
     check git_object_id("site/src/assets/fonts.css") == full_fonts
     check git_object_id("site/src/assets") == full_dir
 
@@ -113,7 +118,7 @@ suite "git_object_id":
     let outside = getTempDir() / "acc_git_filter_not_a_repo"
     createDir(outside)
     writeFile(outside / "a.css", "a")
-    reset_git_lookup(store, outside)
+    start_build(store, outside)
     # GIT_CEILING_DIRECTORIES stops git finding a repository the temp
     # directory itself might sit in.
     putEnv("GIT_CEILING_DIRECTORIES", getTempDir())
@@ -131,7 +136,7 @@ proc renderPage(store: ContextStore, page, source: string): string =
 
 proc staleAfterRefresh(store: ContextStore, files: varargs[string]): HashSet[string] =
   ## What a selective build that changed these files would re-render.
-  refresh_git_files(files)
+  store.refresh_git_files(files)
   for file in files:
     if store.known_consumer(file_label(file)):
       for id in store.arena.invalidatedBy(store.consumer(file_label(file))):
@@ -142,31 +147,31 @@ suite "git_object_id dependencies":
     let repo = scratchRepo()
     let store = newContextStore()
     let fonts = normalizedPath(repo / "site" / "src" / "assets" / "fonts.css")
-    reset_git_lookup(store, repo)
+    start_build(store, repo)
     discard store.renderPage("index.html", """{{ "site/src/assets/fonts.css" | git_object_id }}""")
     discard store.renderPage("other.html", """{{ "site/src/assets/main.css" | git_object_id }}""")
 
   test "a commit changing the file invalidates the pages that read its sha":
     writeFile(fonts, "fonts v2")
     commit(repo, "fonts v2")
-    reset_git_lookup(store, repo)
+    start_build(store, repo)
     check store.staleAfterRefresh(fonts) == ["@page index.html"].toHashSet
 
   test "an uncommitted edit invalidates nothing":
     writeFile(fonts, "dirty")
-    reset_git_lookup(store, repo)
+    start_build(store, repo)
     check store.staleAfterRefresh(fonts).len == 0
 
   test "an earlier change is not reported again":
     writeFile(fonts, "fonts v2")
     commit(repo, "fonts v2")
-    reset_git_lookup(store, repo)
+    start_build(store, repo)
     check store.staleAfterRefresh(fonts).len == 1
     discard store.renderPage("index.html", """{{ "site/src/assets/fonts.css" | git_object_id }}""")
     # The next build sees the file as changed (an edit), but its sha is
     # the one already rendered.
     writeFile(fonts, "dirty")
-    reset_git_lookup(store, repo)
+    start_build(store, repo)
     check store.staleAfterRefresh(fonts).len == 0
 
   test "a file nobody looked up costs nothing":
@@ -180,19 +185,19 @@ suite "git_object_id dependencies":
     let late = normalizedPath(repo / "site" / "src" / "assets" / "late.css")
     writeFile(late, "late")
     commit(repo, "late")
-    reset_git_lookup(store, repo)
+    start_build(store, repo)
     check store.staleAfterRefresh(late) == ["@page late.html"].toHashSet
 
   test "a site in a subdirectory takes repository paths, inside and outside it":
     let site = repo / "site"
     let local_store = newContextStore()
-    reset_git_lookup(local_store, site)
+    start_build(local_store, site)
     check local_store.renderPage("p.html", """{{ "shared/logo.svg" | git_object_id }}""") ==
       sha_of(repo, "shared/logo.svg")
     let logo = normalizedPath(repo / "shared" / "logo.svg")
     writeFile(logo, "<svg>v2</svg>")
     commit(repo, "logo v2")
-    reset_git_lookup(local_store, site)
+    start_build(local_store, site)
     check local_store.staleAfterRefresh(logo) == ["@page p.html"].toHashSet
 
   test "the shas are invisible to templates and whole-context reads":
@@ -206,5 +211,35 @@ suite "git_object_id dependencies":
     let cold = loaded.get.store
     writeFile(fonts, "fonts v2")
     commit(repo, "fonts v2")
-    reset_git_lookup(cold, repo)
+    start_build(cold, repo)
     check cold.staleAfterRefresh(fonts) == ["@page index.html"].toHashSet
+
+suite "git_object_id finds its site":
+  setup:
+    let
+      repo = scratchRepo()
+      own = newContextStore()
+      other = newContextStore()
+    discard swap_current(nil)
+
+  test "from the step that runs, whichever site was reset last":
+    reset_git_lookup(own, repo)
+    reset_git_lookup(other, repo / "shared")
+    let template_source = """{{ "site/src/assets/fonts.css" | git_object_id }}"""
+    with_git_files(own):
+      check own.renderPage("a.html", template_source) ==
+        sha_of(repo, "site/src/assets/fonts.css")
+    check own.known_consumer("@page a.html")
+    check own.git.shas.len == 1
+    check other.git.shas.len == 0
+    check other.consumer_names.len == 0
+
+  test "and not after it, also when the step failed":
+    reset_git_lookup(own, repo)
+    expect ValueError:
+      with_git_files(own): discard git_object_id("site/no/such.css")
+    expect ValueError: discard git_object_id("site/src/assets/fonts.css")
+
+  test "a store no build has started on is an error":
+    expect ValueError:
+      with_git_files(other): discard git_object_id("site/src/assets/fonts.css")

@@ -12,31 +12,38 @@ nimble -d:debug -d:nimDebugDlOpen -p:src --threads:on --mm:orc --deepcopy:on run
 nimble build -d:release -p:src --threads:on --mm:orc --deepcopy:on
 
 # Run tests (inline unit tests in source files)
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/types/render_state/file_router.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/types/render_state/file_list.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/page_context.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/portable_path.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/workflow_condition.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/script/engine.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/action/internal_functions/plain_headings.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/types/render_state/file_router.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/types/render_state/file_list.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/page_context.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/portable_path.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/workflow_condition.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/script/engine.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/action/internal_functions/plain_headings.nim
 
 # End-to-end: build test/smoke_site with a built binary and check its output
 test/smoke_site.sh ./acc
 
+# The accelerate library imports nothing of the command
+test/imports.sh
+
 # HTML post-processing
 for m in tags attrs document selector picture_sources page_host; do
-  nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/types/html/$m.nim
+  nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/types/html/$m.nim
 done
 
 # Run standalone test suites
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/config.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/config.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/test_cli.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/render_paths.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/script_state.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/log_entries.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/two_sites.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/output_modes.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/build_ids.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/page_writes.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/commands.nim
 
 # Run template engine tests (from the pitchfork/ directory)
 nim c -r -p:src src/liquid_lib.nim
@@ -51,12 +58,13 @@ same commit:
 
 | Doc | Follows |
 |---|---|
-| `docs/configuration.md` | `src/config/`, `src/action/run_workflow.nim`, `src/workflow_condition.nim` |
-| `docs/modules.md` | `src/action/internal_functions/`, `src/plugins/` |
-| `docs/content.md` | `src/action/internal_functions/yaml_loader.nim`, `key_stack.nim` |
-| `docs/routing.md` | `src/types/render_state/`, `test/path_router_spec.nim` |
-| `docs/templates.md` | `src/plugins/`, `src/page_context.nim` |
-| `docs/builds.md` | `src/action/build.nim`, `src/action/dev_server.nim`, `src/change_set.nim`, `src/render_filter.nim`, `src/output.nim`, `src/build_id.nim` |
+| `docs/configuration.md` | `src/accelerate/config/`, `src/accelerate/action/run_workflow.nim`, `src/accelerate/workflow_condition.nim` |
+| `docs/modules.md` | `src/accelerate/action/internal_functions/`, `src/accelerate/plugins/` |
+| `docs/content.md` | `src/accelerate/action/internal_functions/yaml_loader.nim`, `key_stack.nim` |
+| `docs/routing.md` | `src/accelerate/types/render_state/`, `test/path_router_spec.nim` |
+| `docs/templates.md` | `src/accelerate/plugins/`, `src/accelerate/page_context.nim` |
+| `docs/builds.md` | `src/accelerate/action/build.nim`, `src/acc/dev_server.nim`, `src/accelerate/change_set.nim`, `src/accelerate/render_filter.nim`, `src/accelerate/output.nim`, `src/accelerate/build_id.nim` |
+| `docs/library.md` | `src/accelerate.nim`, `src/accelerate/action/build.nim`, `src/accelerate/state.nim`, `src/accelerate/logger.nim`, `src/accelerate/run_command.nim` |
 
 Examples in the docs use generic data (`posts`, `products`, `brands`), never
 a real site.
@@ -67,22 +75,45 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 
 ### Core Components
 
-**Entry Point & Actions** (`src/acc.nim`, `src/action/`):
-- Main dispatches to actions based on CLI command: `dev`, `build`, `test`, `clean`, `run`, `init`
-- `dev_server.nim` - Async HTTP server with WebSocket live reload and native
+**Library and command** (`src/accelerate.nim`, `src/acc.nim`):
+- `accelerate` builds sites, for any program. `src/accelerate.nim` is its whole
+  public API, with everything behind it in `src/accelerate/`. It must never end
+  the process, print, read arguments, or change the process's environment or
+  working directory, except for what `owns_process` allows
+- `acc` is the command on top of it, in `src/acc.nim` and `src/acc/`: arguments
+  (`cli.nim`), what changed according to git or file times (`changes.nim`), the
+  terminal, exit codes, `init`, `clean`, the dev server and the file watcher.
+  Nothing in `src/accelerate/` may import from it
+- Modules import each other by relative path. Nim looks others up in one list of
+  directories for the whole program, where a host's `config` would be taken for
+  ours
+- `src/acc/dev_server.nim` - Async HTTP server with WebSocket live reload and native
   file watching. Binds before the initial build: `--port` is used exactly or
   the run stops, and without it the first free port at or above 1331 is
   taken, so several sites can be served at once
-- `build.nim` - Finds and runs the "build" workflow (or all workflows)
-- `run_workflow.nim` - Executes workflow pipelines with step orchestration
+- `action/build.nim` - One build, from a change list to a `BuildResult`: the
+  cache, what can be narrowed, the "build" workflow (or all workflows), and what
+  a failed build leaves for the next one in `state.unfinished`. Keeping the
+  changed files would not be enough: loading a file again that loaded before
+  finds no difference and names no pages, so the pages are kept too
+- `action/run_workflow.nim` - Executes workflow pipelines with step orchestration
 
-**Global State** (`src/global_state.nim`, `src/state.nim`):
+**State** (`src/accelerate/state.nim`):
+- A build takes the `State` it works on as an argument, all the way down, so
+  one process can have several sites open (`test/two_sites.nim`,
+  `docs/library.md`). There is no global one
+- A workflow's `env:` goes into `State.env`, which conditions and commands
+  read. Only with `owns_process`, as the command has it, is it set in the
+  process as well
+- A path outside the site's directories goes through `state.resolve`, and an
+  output file's through `state.output_path`: nothing may depend on the working
+  directory of the process, which a library does not control
 - `State` ref object holds: `context` (JsonNode), `config`, `render_state`, `current_step`, `current_workflow`
 - Context is a JSON tree accessed via dot-notation paths (e.g., `state{"site.name"}`)
 - Custom `{}=` and `{}` operators handle nested path traversal with array index support
 - `diff` proc computes JSON diffs between context snapshots
 
-**Workflow & Step System** (`src/config/types.nim`):
+**Workflow & Step System** (`src/accelerate/config/types.nim`):
 - `Workflow` contains steps or references to sub-workflows, with optional `if` conditionals
 - `Step` can be a `module` (built-in), `script` (external), or `command` (shell)
 - Steps have optional `dependsOn`, `timeout`, and `onFailure` fields. Only
@@ -92,13 +123,15 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 - `parallel` and `maxConcurrent` on a workflow are likewise parsed and
   ignored; a composition runs its sub-workflows in sequence
 
-**Configuration** (`src/config/`):
+**Configuration** (`src/accelerate/config/`):
 - YAML config parsed with sections for directories and workflows
-- CLI options via docopt (`src/config/cli.nim`)
+- `read_config` in `directories.nim` is the one place that makes directories
+  absolute
+- CLI options via docopt (`src/acc/cli.nim`)
 - Default config file: `acc.yaml`
 - Directories: `root`, `src`, `destination`, `content`, `config`, `work`, `scripts`, `build`
 
-**Render State** (`src/types/render_state/`):
+**Render State** (`src/accelerate/types/render_state/`):
 - Tracks files to process: source path, output path, render flag, item/items data
 - `calculate.nim` computes render state from config, steps, and context
 - `path_template.nim` parses a template path once into segments, and
@@ -108,7 +141,7 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   `test/path_router_spec.nim`
 - `file_list.nim` generates relative file paths from source directory with glob filtering
 
-**HTML post-processing** (`src/types/html/`):
+**HTML post-processing** (`src/accelerate/types/html/`):
 - `document.nim` - `tokenize` holds a rendered page as a flat array of
   spans into the rendered buffer, with a parent index per token. Edits
   are marks, not rewrites: a pass drops, writes a new value or inserts
@@ -166,37 +199,46 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   past `page_len`, which is where the page itself stops
 - `page_host.nim` puts a `Document` behind `script/types.PageHost`, the
   only thing a script engine sees of it. `@postprocess`
-  (`src/action/internal_functions/postprocess.nim`) reads each page this
-  build rendered, runs the step's scripts over one document and writes it
+  (`src/accelerate/action/internal_functions/postprocess.nim`) takes each page this
+  build rendered, runs the step's scripts over one document and puts it
   back if it changed. User documentation: `docs/modules.md`
 - `script/state_host.nim` is the same for the build context. A script's
   reads are recorded under `@script <script> -> <output>`, which
   `compute_stale` turns back into the page to render. An engine may cache
   what it read for one `Pass.run` only: a hit on a later page would be a
   read that page never recorded
-**Output** (`src/output.nim`, `src/build_id.nim`):
-- Every module that writes site output goes through `write_output` or
-  `copy_output`, the only code that knows the output mode: `overwrite` (the
-  default for `acc dev`) or `rename` (the rest)
+
+**Output** (`src/accelerate/output.nim`, `src/accelerate/build_id.nim`):
+- `write_output` and `copy_output` are the only code that knows the output
+  mode: `overwrite` (the default for `acc dev`) or `rename` (the rest)
+- No module writes a page. An engine hands it to `add_page`, `@postprocess`
+  changes it in `state.pages`, and `write_pages` writes them all
+  when the workflows are done
+- What may look at the output on disk has to have the pages written first.
+  `reads_output` in `run_workflow.nim` says which steps do, and a condition
+  that tests a file does too. A step that reads another directory is added there
+- The site's own files are read with `state.read_source`, once per build. After
+  a command or a script it looks at their time and size again. Neither they nor the pages outlive the
+  build: `release` in `action/build.nim` lets go of them
 - `context.cache` describes one output directory. A build that saves it writes
   the same random id to `<work>/build-id` and `<destination>.build-id`, and a
   process loads the cache only while they agree. Both are deleted before a
-  build or `acc run` writes output, and renewed only when the output is
-  complete (`state.output_complete`): after a failed build a selective one is
-  not enough
+  build or `acc run` writes output, and renewed when one has succeeded. A site
+  that stays open compares them with its own `state.build_id` before each build,
+  and starts over from the cache when another process has built there
 
-**File Watcher** (`src/fswatch.nim`):
+**File Watcher** (`src/acc/fswatch.nim`):
 - Native implementation using platform-specific APIs (FSEvent on macOS, inotify on Linux)
 - No external fswatch dependency required
 
-**Plugin System** (`src/plugins/`):
+**Plugin System** (`src/accelerate/plugins/`):
 - Template engines register via `registry.nim` by name and file extensions
 - `shared_types.nim` defines `TemplateEnginePlugin` (name, extensions, run proc)
 - Built-in engines: `mustache_engine.nim` (`.mustache`), `liquid_engine.nim` (`.liquid`)
 - `run_workflow.nim` checks the plugin registry before hardcoded module dispatch
 - New engines can be added by implementing the plugin interface and calling `registerEngine`
 - Every engine binds the same per-page context keys, defined in
-  `src/page_context.nim`: `item`, `items`, and `page` (currently `page.path`,
+  `src/accelerate/page_context.nim`: `item`, `items`, and `page` (currently `page.path`,
   the URL the page is served at, derived from its output path). Those names are
   reserved — a content file that would bind one of them is warned about by the
   YAML loader, since the render pass overwrites it.
@@ -208,6 +250,10 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   consumer and read under the rendering page's consumer. `compute_stale` in
   `render_filter.nim` refreshes the shas of changed files and queries those
   writers with `invalidatedBy`, as it does `@load` writers for content
+- A Liquid filter is given no state. `git_object_id` finds its site through a
+  thread-local store that `with_git_files` sets while `run_workflow.nim` runs
+  an engine, and puts back after it. What git answered is kept for one build,
+  in `ContextStore.git`
 
 **Template Engine** (`../pitchfork/`):
 - One bytecode VM with per-language frontends ("tines") under `pitchfork/tines/`
@@ -219,7 +265,7 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 - Partials are passed in as a name -> source table; acc collects them from the
   step's search and partial directories, resolved against the project root
 
-**Script Execution** (`src/script/`):
+**Script Execution** (`src/accelerate/script/`):
 - `.js` and `.mjs` run on QuickJS-ng, compiled into the binary from the
   sources in the `quickjs` package, which also binds the C API. Nothing is
   loaded at run time
@@ -258,14 +304,21 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   `.mjs`, an error in the script) fails like any other step, so
   `on_failure: continue` applies
 
-**Logger** (`src/logger.nim`):
-- Multi-format structured logger with color support
+**Logger** (`src/accelerate/logger.nim`):
+- Importing it does nothing: the level is `lvlNone` until `init_logger` (the
+  terminal, for the CLI) or `set_log_handler` (a callback, for a program that
+  has acc inside it) is called. The two can be combined
+- A log call is a template that compares one global with a constant before it
+  evaluates its arguments. Keep it that way, calls sit in hot paths
+- Entries are collected only for an output that writes a file, see `addOutput`
 
 ### Dependencies
 
 Dependencies are declared in `acc.nimble` and resolved by nimble — there is no
 vendored `deps/` tree and no Atlas workspace. `nimble install -y` from a fresh
-checkout is enough to build.
+checkout is enough to build. The package installs the command, and
+`accelerate.nim` with `accelerate/` for programs that use the library. Those do
+not get `src/nim.cfg`, so a define set there has to be in `docs/library.md` too.
 
 - Third party: glob, yaml (NimYAML), docopt, markdown, regex, ws. markdown is
   pinned to the head of nim-markdown's pull request 78 and matches with regex,

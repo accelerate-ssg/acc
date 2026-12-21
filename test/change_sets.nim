@@ -3,8 +3,9 @@
 
 import std/[unittest, os, osproc, times, json, sequtils, strutils, algorithm]
 
-import config
-import change_set
+import accelerate/config
+import accelerate/change_set
+import acc/changes
 
 proc scratchRepo(site = ""): string =
   ## A throwaway git repository with a site-shaped tree, in `site` below its
@@ -43,7 +44,7 @@ proc siteConfig(root: string): Config =
 suite "Change sets - git strategy":
   test "clean tree yields an empty change set":
     let root = scratchRepo()
-    let cs = gitChangeSet(siteConfig(root))
+    let cs = gitChangeSet(siteConfig(root).directories)
     check cs.changed.len == 0
     check cs.removed.len == 0
     check not cs.full
@@ -54,7 +55,7 @@ suite "Change sets - git strategy":
     writeFile(root / "src" / "fresh.mustache", "new page")
     removeFile(root / "src" / "about.mustache")
 
-    let cs = gitChangeSet(siteConfig(root))
+    let cs = gitChangeSet(siteConfig(root).directories)
     check (root / "src" / "index.mustache") in cs.changed
     check (root / "src" / "fresh.mustache") in cs.changed
     check (root / "src" / "about.mustache") in cs.removed
@@ -63,7 +64,7 @@ suite "Change sets - git strategy":
     let root = scratchRepo()
     doAssert execCmd("git -C " & root &
       " mv src/about.mustache src/about-us.mustache") == 0
-    let cs = gitChangeSet(siteConfig(root))
+    let cs = gitChangeSet(siteConfig(root).directories)
     check (root / "src" / "about.mustache") in cs.removed
     check (root / "src" / "about-us.mustache") in cs.changed
 
@@ -74,7 +75,7 @@ suite "Change sets - git strategy":
     removeFile(root / "src" / "about.mustache")
     writeFile(root.parentDir / "outside.txt", "not the site's")
 
-    let cs = gitChangeSet(siteConfig(root))
+    let cs = gitChangeSet(siteConfig(root).directories)
     check cs.changed.sorted == @[root / "src" / "fresh.mustache",
                                  root / "src" / "index.mustache"]
     check cs.removed == @[root / "src" / "about.mustache"]
@@ -86,14 +87,14 @@ suite "Change sets - git strategy":
     writeFile(root / "src" / "index.mustache", "changed\n")
     removeFile(root / "src" / "about.mustache")
 
-    let cs = gitChangeSet(siteConfig(root))
+    let cs = gitChangeSet(siteConfig(root).directories)
     check cs.changed == @[root / "src" / "index.mustache"]
     check cs.removed == @[root / "src" / "about.mustache"]
 
   test "an unknown ref raises":
     let root = scratchRepo()
     expect ValueError:
-      discard gitChangeSet(siteConfig(root), "no-such-ref")
+      discard gitChangeSet(siteConfig(root).directories, "no-such-ref")
 
 suite "Change sets - mtime strategy":
   test "only files newer than the stamp are reported":
@@ -101,7 +102,7 @@ suite "Change sets - mtime strategy":
     let stamp = getTime()
     sleep(1100)  # mtime granularity
     writeFile(root / "src" / "index.mustache", "newer")
-    let cs = mtimeChangeSet(siteConfig(root), stamp)
+    let cs = mtimeChangeSet(siteConfig(root).directories, stamp)
     check (root / "src" / "index.mustache") in cs.changed
     check not cs.changed.anyIt(it.endsWith("about.mustache"))
 
@@ -110,16 +111,16 @@ suite "Change sets - mtime strategy":
     let stamp = getTime()
     removeFile(root / "content" / "site.yaml")
     let loaded = @[root / "content" / "site.yaml"]
-    let cs = mtimeChangeSet(siteConfig(root), stamp, loaded)
+    let cs = mtimeChangeSet(siteConfig(root).directories, stamp, loaded)
     check cs.removed == loaded
-    check mtimeChangeSet(siteConfig(root), stamp).removed.len == 0
+    check mtimeChangeSet(siteConfig(root).directories, stamp).removed.len == 0
 
 suite "Change sets - classifier":
   let root = scratchRepo()
   let cfg = siteConfig(root)
 
   test "a full set means a full build":
-    check classify(cfg, fullChangeSet()).full
+    check classify(cfg, ChangeSet(full: true)).full
 
   test "an empty set means nothing to do":
     let decision = classify(cfg, ChangeSet())

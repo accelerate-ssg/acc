@@ -80,26 +80,28 @@ expect about.html '</title><meta name="description" content="Second">'
 expect hej.html "not rendered again"
 
 # An output directory whose id is not the cache's holds some other build, so
-# the next build renders everything.
+# the same change renders everything.
 printf 'not the id of the cache' > "$public.build-id"
 
 "$acc" build --using=git "$site"
 
+expect about.html "<p>/about</p>"
 expect hej.html "<p>Hallå</p>"
 
 # With the ids agreeing again the next build is selective, and public.build-id
 # is an untracked file that does not count as a change.
-printf 'not rendered again' > "$public/about.html"
+printf 'not rendered again' > "$public/hej.html"
 
 "$acc" build --using=git "$site"
 
-expect about.html "not rendered again"
+expect hej.html "not rendered again"
 
 # A build that does not save the cache leaves nothing to continue from.
 "$acc" build --using=git --no-cache "$site"
 "$acc" build --using=mtime "$site"
 
 expect about.html "<p>/about</p>"
+expect hej.html "<p>Hallå</p>"
 
 # An output file that is also in a release is replaced, not written through.
 ln "$public/hej.html" "$work/released.html"

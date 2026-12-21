@@ -30,8 +30,8 @@
 
 import json, sequtils, sugar, unittest
 
-import types/render_state
-import types/render_state/file_router
+import accelerate/types/render_state
+import accelerate/types/render_state/file_router
 
 
 proc paths(items: seq[RenderStateItem]): seq[string] =

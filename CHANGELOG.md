@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- JavaScript is built into acc: `.js` and `.mjs` script steps run on
+  [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.18.0, compiled into
+  the binary, so they need nothing installed and may use current JavaScript.
+- A script reads the build context as it asks for it instead of getting a copy
+  of all of it, and its changes are written in one go when it has ended. A
+  script that fails writes none of them.
+- `@postprocess`, a module that runs JavaScript over the pages a build has
+  rendered: it selects elements with CSS selectors, reads and changes their
+  attributes and adds markup around them. Whatever no script touched is
+  written byte for byte as the template made it. The scripts read the build
+  context too, and a page is rendered again when something its script read
+  has changed.
 - `--output MODE` picks how output files are written. `rename` writes a new
   file beside the target and renames it over, so an output file that is
   read-only or hardlinked into an earlier release is replaced and the release
@@ -22,21 +34,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory used with another output directory, and the build after one that
   failed, was interrupted, or ran with `--no-cache` or as `acc run`.
   `acc clean` removes the file.
-- JavaScript is built into acc: `.js` and `.mjs` script steps run on
-  [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.18.0, compiled into
-  the binary, so they need nothing installed and may use current JavaScript.
-- A script reads the build context as it asks for it instead of getting a copy
-  of all of it, and its changes are written in one go when it has ended. A
-  script that fails writes none of them.
-- `@postprocess`, a module that runs JavaScript over the pages a build has
-  rendered: it selects elements with CSS selectors, reads and changes their
-  attributes and adds markup around them. Whatever no script touched is
-  written byte for byte as the template made it. The scripts read the build
-  context too, and a page is rendered again when something its script read
-  has changed.
+
+- Acc can be used as a library. A Nim program that requires this package can
+  `import accelerate`, open any number of sites and build them, selectively or
+  in full, without starting a process for each. It gets lists of what was
+  written and removed, what failed as data, and the log through a callback. See
+  [docs/library.md](docs/library.md).
 
 ### Changed
 
+- Pages are written when the workflows are done, or before a step that may look
+  for them as files, instead of one by one as they render. A page that
+  `@postprocess` changes is written once instead of twice. A page that cannot
+  be written fails the build, also when its template step has
+  `on_failure: continue`. See
+  [When pages are written](docs/builds.md#when-pages-are-written).
+- Templates, partials, content files and scripts are read once per build, not
+  once per step. After a `command:` or `script:` step, those that changed are
+  read again.
+- A build that fails ends with one line that says why, also with
+  `--log silent`, where it used to end with Nim's stack trace. The exit code is
+  1, as before.
+- `acc dev` looks at the build id before it rebuilds. When `acc build` has built
+  to the same directories meanwhile it continues from there, and after
+  `acc clean` or `acc run` it builds everything.
 - `acc build` and `acc run` write with `rename`; `acc dev` still overwrites.
 - `--using=git` builds everything when there is no cached build to continue
   from. It used to render only the changed templates' pages, and the build
@@ -46,6 +67,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `acc dev` does what a failed rebuild left undone. When a step failed, the
+  pages of the steps after it kept their old content, also once the error was
+  gone, until something they use was changed again. After a first build that
+  failed, everything is built until one succeeds.
+- `@copy` no longer deletes a page that the same build rendered, or skips a
+  file that is to replace one. The manifest no longer lists a file as removed
+  that another step of the same build wrote.
+- A content file that is deleted in the same change as a partial, a script or
+  `acc.yaml` no longer stays in the site when `--using=git` or `acc dev` then
+  builds everything.
 - A mapping given as a step option is loaded as data. It used to become one
   string with the YAML library's own rendering of it.
 

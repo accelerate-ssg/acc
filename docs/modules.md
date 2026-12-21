@@ -304,10 +304,11 @@ run its scripts, when something only a script read has changed. So:
 
 ### What it costs
 
-The page is read, searched and written by acc, not by the script, so the cost
-follows the number of elements a script looks at. Let the selector do the
-work: `img:not([loading])` is cheaper than selecting every `img` and checking
-each one. The log says how long each script took.
+Acc finds and changes what the script asks for, and the page stays in memory
+[until all are written](builds.md#when-pages-are-written), so the cost follows
+the number of elements a script looks at. Let the selector do the work:
+`img:not([loading])` is cheaper than selecting every `img` and checking each
+one. The log says how long each script took.
 
 ### Which pages
 
@@ -317,5 +318,5 @@ a script read something that has changed. Changing a script is a
 change to a file in the site, so `--using=git` renders everything;
 `--using=mtime` looks at `src` and `content` only and does not notice it.
 
-A page that fails is left as it was rendered. The rest are still processed, and
+A page that fails is written as it was rendered. The rest are still processed, and
 the step then fails, naming the pages.

@@ -169,6 +169,8 @@ src/assets/site.css           ->  public/assets/site.css, copied as is
   Mustache details that matter
 - [Builds](docs/builds.md): the dev server, selective builds, the cache and
   the build manifest
+- [Libraries](docs/library.md): building sites from another Nim program, and the
+  design for doing the same with the dev server
 
 ## Development
 

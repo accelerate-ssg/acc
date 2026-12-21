@@ -96,7 +96,7 @@ Mustache is logic-less, so a section lambda is the natural shape for the helper:
 it receives the source path and returns the hashed one.
 
 Implementation would sit alongside the existing steps in
-`src/action/internal_functions/` — `copy.nim`, `markdown_renderer.nim`,
+`src/accelerate/action/internal_functions/` — `copy.nim`, `markdown_renderer.nim`,
 `mustache_renderer.nim` — as `digest.nim`.
 
 ## The hard part: rewriting references
