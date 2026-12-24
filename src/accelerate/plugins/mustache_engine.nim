@@ -10,6 +10,8 @@ import ./shared_types
 import ../action/internal_functions/step_helpers
 import ../render_filter
 import ../page_context
+import ./page_overlays
+import arena_context_store
 
 proc load_partials(step: Step, state: State): Table[string, string] =
   ## Load the partials a template can reference, keyed the way it
@@ -43,11 +45,6 @@ proc run(step: Step, state: State) =
     src_dir = state.config.directories.src
     partials = load_partials(step, state)
 
-  # Materialize the context once for the whole step; item, items and page
-  # are the only per-page keys, and rebinding them on the same tree is
-  # cheap.
-  var context = state.context.toJson
-
   var failed: seq[string] = @[]
 
   # Compile each template once, however many pages it expands to.
@@ -56,28 +53,33 @@ proc run(step: Step, state: State) =
   state.ensure_render_filter(step)
 
   for render_item in state.render_state:
-    let absolute_path = src_dir / render_item.source_path
-
     if render_item.source_path.matches(stepGlob) and
        state.should_render(render_item, step.module):
-      context["item"] = render_item.item
-      context["items"] = render_item.items
-      context["page"] = %*{"path": url_path(render_item.output_path)}
-
+      # One consumer per page: the template reads the context lazily
+      # through the arena, so this page's recorded reads are exactly the
+      # data it depends on. Partials are not tracked; a changed one renders
+      # everything (change_set.nim).
+      discard state.context.track("@page " & render_item.output_path)
       # A page that fails to render is logged and skipped so the rest of
       # the site still builds; the failures surface as one error at the
       # end of the step, so a build still fails overall.
       try:
         if render_item.source_path notin compiled:
-          compiled[render_item.source_path] = compile_template(state.read_source(absolute_path))
+          compiled[render_item.source_path] =
+            compile_template(state.read_source(src_dir / render_item.source_path))
+        let overlays = page_overlays(state.context.arena, render_item.item_nodes,
+                                     render_item.items_nodes, render_item.output_path)
         state.add_page(render_item.output_path,
-          compiled[render_item.source_path].render(context, partials))
+          compiled[render_item.source_path].render(
+            state.context.arena, state.context.root, overlays, partials))
       except CatchableError as e:
         error "Failed rendering ", render_item.source_path, " -> ",
           render_item.output_path, ": ", e.msg
         failed.add(render_item.output_path)
         state.failures.add(BuildFailure(step: step.stepLabel,
           page: render_item.output_path, message: e.msg))
+      finally:
+        state.context.untrack()
 
   if failed.len > 0:
     raise newException(ValueError, $failed.len & " page(s) failed to render: " &

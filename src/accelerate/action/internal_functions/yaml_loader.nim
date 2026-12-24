@@ -6,7 +6,7 @@ import ../../portable_path
 import ../../state as state_module
 import ../../config
 import arena_context_store
-import ./[step_helpers, key_stack]
+import ./[step_helpers, key_stack, markdown_renderer]
 import ../../page_context
 import ../../plugins/registry
 
@@ -84,7 +84,9 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
   state.context.arena.pushOrigin(origin)
   try:
     let content = state.read_source(absolute_path)
-    state.context.mergePath(stack.atoms, contentToJson(absolute_path, content))
+    let parsed = contentToJson(absolute_path, content)
+    state.note_markdown_sources(parsed, stack.atoms)
+    state.context.mergePath(stack.atoms, parsed)
   except IOError:
     fatal "Error reading file ", absolute_path
     raise

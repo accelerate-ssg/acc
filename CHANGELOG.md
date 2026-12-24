@@ -43,6 +43,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A first build writes each page and asset straight to its place instead of
+  through a temporary file, and pages and assets are written on several
+  threads.
+- `@markdown` converts the values `@yaml` noted while loading instead of
+  walking the whole context, unless a step that can write the context ran
+  in between.
+- A `@copy` asset that cannot be copied no longer stops the others; the step
+  fails afterwards with the names of those that could not.
+- Mustache templates read the build context lazily, as Liquid ones do, instead
+  of each page converting all of it. A site of 290 Mustache pages builds in a
+  seventh of the time, and a content change renders only the pages that read
+  what changed rather than every Mustache page.
 - Requires arena_context_store 0.2.0. Clearing a page's records before it
   is rendered no longer scans the access log, the cache is saved and loaded
   as blocks of memory, and an object with many keys, such as a directory of

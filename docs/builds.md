@@ -116,13 +116,8 @@ other forty-nine:
 [INFO]: Rendering 1 page(s) for this change
 ```
 
-That works for Liquid, which records what each page reads. The Mustache step
-reads the whole context for every page, so any content change renders all of
-its pages:
-
-```
-[INFO]: Rendering every @mustache page: its step reads the whole context.
-```
+Both template engines record what each page reads, so this holds for Liquid
+and Mustache alike.
 
 A `script:` step runs in every build that has something to do. What it writes to
 `context` is compared with what the build before had there, and the pages that
@@ -179,7 +174,11 @@ leave that release as it was. On Windows, replacing a read-only file also
 clears the read-only flag of its other hardlinks.
 
 The new file has the name of the target with `.tmp` added, and is deleted if
-writing fails. Only a build that is killed can leave one behind.
+writing fails. Only a build that is killed can leave one behind. A file whose
+target does not exist yet, as in a first build, is written in place, since
+there is nothing to replace; it is deleted if writing fails.
+
+Pages are written, and assets copied, on several threads.
 
 The mode covers the pages and what `@copy` copies. A `command:` or `script:`
 step writes its own files, in its own way.
