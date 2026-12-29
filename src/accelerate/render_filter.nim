@@ -82,15 +82,17 @@ proc compute_stale*(state: State) =
     state.render_filter.all = true
     return
 
-  var stale = initHashSet[uint32]()
+  # The consumers that wrote what changed: the loaders of the changed content,
+  # and those of the files whose shas pages read through git_object_id. Those
+  # files are resolved again first, so that a changed sha is written by the
+  # file's consumer. Then one query for all of them, which answers what one
+  # per consumer would.
+  var writers = initHashSet[uint32]()
   for path in state.changed_content:
     let label = "@load " & path
     if state.context.known_consumer(label):
-      stale.incl(state.context.arena.invalidatedBy(state.context.consumer(label)))
+      writers.incl(state.context.consumer(label))
 
-  # Files whose shas pages read through git_object_id: re-resolve them, so a
-  # changed sha is written by the file's consumer, then ask what those
-  # writes invalidated — the same query a reloaded content file gets.
   var files: seq[string] = @[]
   for path in state.changed_sources & state.removed_sources:
     files.add(normalizedPath(state.config.directories.src / path))
@@ -100,7 +102,11 @@ proc compute_stale*(state: State) =
   for path in files:
     let label = file_label(path)
     if state.context.known_consumer(label):
-      stale.incl(state.context.arena.invalidatedBy(state.context.consumer(label)))
+      writers.incl(state.context.consumer(label))
+
+  var stale = initHashSet[uint32]()
+  if writers.len > 0:
+    stale.incl(state.context.arena.invalidatedBy(writers))
 
   # Pages that asked for a partial a changed, new or removed file can stand for.
   var keys: seq[string]
