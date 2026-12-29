@@ -234,7 +234,7 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   read that page never recorded
 
 **Output** (`src/accelerate/output.nim`, `src/accelerate/build_id.nim`):
-- `write_output` and `copy_output` are the only code that knows the output
+- `write_pages` and `copy_outputs` are the only code that knows the output
   mode: `overwrite` (the default for `acc dev`) or `rename` (the rest)
 - No module writes a page. An engine hands it to `add_page`, `@postprocess`
   changes it in `state.pages`, and `write_pages` writes them all
