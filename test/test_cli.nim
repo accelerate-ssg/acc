@@ -1,6 +1,7 @@
 import unittest, os, strutils
 
 import accelerate/config
+from acc/cli import parse_command_line, overrides
 
 # ============================================================================
 # CLI helper function tests
@@ -57,6 +58,65 @@ suite "read_config":
       check false
     except SiteError as e:
       check root / "acc.yaml" in e.msg
+
+suite "Directory flags":
+  # What `main` in acc.nim does with them: parse, then `read_config`.
+  setup:
+    let
+      root = getTempDir() / "acc_directory_flags_test"
+      elsewhere = getTempDir() / "acc_directory_flags_elsewhere"
+    createDir(root)
+    writeFile(root / "acc.yaml",
+      "directories:\n  src: src\n  destination: public\n  work: .work\n  build: .build\n")
+
+  teardown:
+    removeDir(root)
+
+  proc directories(argv: seq[string]): Directories =
+    let command = parse_command_line(argv)
+    read_config(command.root, command.options.config, command.overrides).directories
+
+  test "an absolute directory is used as given":
+    let command = parse_command_line(@["build",
+      "-s", elsewhere / "src", "--destination", elsewhere / "out",
+      "-w", elsewhere / "work", "--build=" & elsewhere / "build", root])
+    check command.options.source == elsewhere / "src"
+    check command.options.destination == elsewhere / "out"
+    check command.options.work == elsewhere / "work"
+    check command.options.build == elsewhere / "build"
+    let dirs = read_config(command.root, command.options.config,
+                           command.overrides).directories
+    check dirs.root == root
+    check dirs.src == elsewhere / "src"
+    check dirs.destination == elsewhere / "out"
+    check dirs.work == elsewhere / "work"
+    check dirs.build == elsewhere / "build"
+
+  test "an absolute directory is normalized, and not put below the root":
+    let dirs = directories(@["build", "-d", elsewhere / "a/../out/", root])
+    check dirs.destination == elsewhere / "out"
+    check not dirs.destination.startsWith(root)
+
+  test "a relative directory is below the root, not the working directory":
+    let dirs = directories(@["build", "-s", "site", "-d", "dist/www",
+                             "-w", "./tmp/work", "-b", "a/../b", root])
+    check dirs.src == root / "site"
+    check dirs.destination == root / "dist/www"
+    check dirs.work == root / "tmp/work"
+    check dirs.build == root / "b"
+
+  test "a directory not given is the config's":
+    let dirs = directories(@["build", "-d", elsewhere, root])
+    check dirs.destination == elsewhere
+    check dirs.src == root / "src"
+    check dirs.work == root / ".work"
+    check dirs.build == root / ".build"
+
+  test "the flags are parsed the same for every command":
+    for action in ["dev", "clean"]:
+      let argv = if action == "clean": @[action, "-d", elsewhere]
+                 else: @[action, "-d", elsewhere, root]
+      check parse_command_line(argv).options.destination == elsewhere
 
 
 # ============================================================================

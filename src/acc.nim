@@ -117,9 +117,8 @@ proc main() =
     if command.action == ActionInit:
       Config(directories: Directories(root: command.root))
     else:
-      try: read_config(command.root, command.options.config, Directories(
-        src: command.options.source, destination: command.options.destination,
-        work: command.options.work, build: command.options.build), required = false)
+      try: read_config(command.root, command.options.config,
+                       command.overrides, required = false)
       except SiteError as e: fail(e.msg)
 
   # Without the cache, or the directories it needs, nothing is known of the
