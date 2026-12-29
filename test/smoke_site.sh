@@ -46,10 +46,10 @@ expect about.html "<p>2 posts: First post, Second post</p>"
 expect about.html '</title><meta name="description" content="First">'
 expect hej.html "<p>Hej</p>"
 
-# Liquid pages are rendered for what they read, so about.html, which does
-# not read the greeting, keeps the marker written over it. Mustache pages
-# are all rendered again on any change. The posts template takes both its
-# pages with it.
+# Pages are rendered for what they read, Liquid and Mustache alike, so
+# about.html, which does not read the greeting, keeps the marker written
+# over it, and index.html, which does, is rendered again. The posts template
+# takes both its pages with it.
 printf 'greeting: Hallå\n' > "$site/content/sv/general.yaml"
 rm "$site/src/posts/{posts[slug]}.mustache"
 printf 'not rendered again' > "$public/about.html"

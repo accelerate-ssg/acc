@@ -11,11 +11,10 @@
 ##
 ##   changed templates      every page they expand to
 ##   changed content        the consumers invalidated by the files'
-##                          loaders: "@page" consumers by output path,
-##                          the pages of "@script" consumers, and whole
-##                          engines whose "@step" consumer is
-##                          stale (an engine that still reads the whole
-##                          context cannot be narrowed)
+##                          loaders: "@page" consumers by output path and
+##                          the pages of "@script" consumers. Both engines
+##                          read under one consumer per page, so their
+##                          "@step" consumers read nothing
 ##   content paths          static pages that found no mapping at their
 ##                          path, or an index none at its directory, and
 ##                          now have one (`change_content_paths`); a page
@@ -43,8 +42,6 @@ proc add_stale(state: State, stale: HashSet[uint32]) =
     let label = state.context.consumer_label(id)
     if label.startsWith("@page "):
       state.render_filter.pages.incl(label[6 .. ^1])
-    elif label.startsWith("@step "):
-      state.render_filter.modules_all.incl(label[6 .. ^1])
     else:
       # A script that read what changed while working on a page. The page is
       # rendered again and so processed again, from a clean start.
@@ -52,8 +49,9 @@ proc add_stale(state: State, stale: HashSet[uint32]) =
       if output != "":
         debug "Stale: ", output, ", for what ", script, " read"
         state.render_filter.pages.incl(output)
-    # "@router" staleness is covered by the route-set diff; "@load" and
-    # "@file" consumers are writers, not pages.
+    # "@router" staleness is covered by the route-set diff, and a stale
+    # "@step" is a step other than an engine, which renders no page;
+    # "@load" and "@file" consumers are writers, not pages.
 
 proc add_written_by*(state: State, label: string) =
   ## Render the pages that read what this consumer has written.
@@ -79,7 +77,6 @@ proc compute_stale*(state: State) =
     return
   state.render_filter_ready = true
   state.render_filter.pages.incl(state.unfinished.pages)
-  state.render_filter.modules_all.incl(state.unfinished.modules)
 
   if state.changed_content.len > 0 and not state.has_previous_build:
     notice "No previous build to narrow against; rendering everything."
@@ -183,8 +180,5 @@ proc ensure_render_filter*(state: State, step: Step) =
      (state.changed_content.len > 0 or state.context_changed):
     var pages = toSeq(state.render_filter.pages)
     pages.sort()
-    if step.module in state.render_filter.modules_all:
-      notice "Rendering every ", step.module, " page: its step reads the whole context."
-    else:
-      notice "Rendering ", $pages.len, " page(s) for this change"
-      debug "Pages: ", pages.join(", ")
+    notice "Rendering ", $pages.len, " page(s) for this change"
+    debug "Pages: ", pages.join(", ")

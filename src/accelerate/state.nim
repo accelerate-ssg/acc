@@ -21,11 +21,6 @@ type
       ## narrow against.
     pages*: HashSet[string]
       ## Otherwise: output paths to render.
-    modules_all*: HashSet[string]
-      ## Engine modules whose step consumer is stale as a whole — they
-      ## render every page of theirs. This is how an engine that still
-      ## reads the whole context (mustache) stays correct under a
-      ## selective build.
 
   Unfinished* = object
     ## What a failed build has left for the next one to do.
@@ -33,8 +28,6 @@ type
     changes*: seq[string]
       ## Files that were changed or removed, absolute.
     pages*: HashSet[string]
-    modules*: HashSet[string]
-      ## As in the render filter.
 
   SourceText* = object
     ## A file as it was when it was read.
@@ -147,11 +140,9 @@ type
     ## streams. A program with several sites must not have either.
     owns_process*: bool
 
-proc should_render*(state: State, item: RenderStateItem, module: string): bool =
+proc should_render*(state: State, item: RenderStateItem): bool =
   ## Whether an engine should render this page under the current filter.
-  state.render_filter.all or
-    module in state.render_filter.modules_all or
-    item.output_path in state.render_filter.pages
+  state.render_filter.all or item.output_path in state.render_filter.pages
 
 const env_mode = when defined(windows): modeCaseInsensitive else: modeCaseSensitive
 

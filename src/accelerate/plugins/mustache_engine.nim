@@ -52,7 +52,7 @@ proc run(step: Step, state: State) =
 
   for render_item in state.render_state:
     if render_item.source_path.matches(stepGlob) and
-       state.should_render(render_item, step.module):
+       state.should_render(render_item):
       # One consumer per page: the template reads the context lazily
       # through the arena, so this page's recorded reads are exactly the
       # data it depends on. Partials are not tracked; a changed one renders
