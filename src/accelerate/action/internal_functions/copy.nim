@@ -1,4 +1,4 @@
-import std/[os, times, sets, sequtils, tables]
+import std/[os, times, sets, sequtils, strutils, tables]
 import ../../portable_path
 
 import ../../logger
@@ -22,6 +22,10 @@ proc run*(step: Step, state: State) =
   # a different question from written_outputs below: that is what this build
   # actually transferred.
   var present: HashSet[string]
+  # The copies to make, made together once the files are known.
+  var
+    jobs: seq[OutputJob]
+    copied: seq[string]
 
   proc consider(absolute_path: string) =
     let
@@ -43,17 +47,8 @@ proc run*(step: Step, state: State) =
          destination_path.get_last_modification_time >= absolute_path.get_last_modification_time:
         return
 
-      if not destination_path.parent_dir.dir_exists():
-        destination_path.parent_dir.create_dir()
-
-      state.copy_output(absolute_path, destination_path)
-      # A copied asset is an output like a rendered page, so it belongs in
-      # the build manifest. Recorded after the skip above, which means the
-      # manifest stays a delta: an asset that did not need copying is not
-      # one a deploy needs to transfer.
-      state.written_outputs.incl(relative_path)
-      state.produced_outputs.incl(relative_path)
-      state.pages.del(relative_path)
+      jobs.add(copy_job(absolute_path, destination_path))
+      copied.add(relative_path)
 
   if state.has_previous_build and not state.render_filter.all:
     # The build continues from the one whose output is there, and knows what
@@ -75,6 +70,24 @@ proc run*(step: Step, state: State) =
   else:
     for absolute_path in walk_dir_rec( source_directory ):
       consider(absolute_path)
+
+  state.copy_outputs(jobs)
+  var failed: seq[string]
+  for i, relative_path in copied:
+    if jobs[i].error.len > 0:
+      error "Failed copying ", relative_path, ": ", jobs[i].error
+      failed.add(relative_path)
+      continue
+    # A copied asset is an output like a rendered page, so it belongs in
+    # the build manifest. Recorded after the skip above, which means the
+    # manifest stays a delta: an asset that did not need copying is not
+    # one a deploy needs to transfer.
+    state.written_outputs.incl(relative_path)
+    state.produced_outputs.incl(relative_path)
+    state.pages.del(relative_path)
+  if failed.len > 0:
+    raise newException(IOError, $failed.len & " asset(s) could not be copied: " &
+      failed.join(", "))
 
   # The same route-set diff render_filter does for pages, which copied assets
   # never got: this loop only ever visits files that still exist, and a build

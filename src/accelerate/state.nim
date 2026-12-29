@@ -84,6 +84,13 @@ type
     ## the files it did load, which `@markdown` then has to convert.
     loads_changes_only*: bool
     loaded_keys*: seq[seq[string]]
+    ## The leaves `@yaml` loaded in this build that an `@markdown` step matches,
+    ## by dotted path, with their content as loaded. Complete while no step
+    ## that can write the context has run since the build started, and no
+    ## `@markdown` step has converted them; otherwise `@markdown` walks the
+    ## context.
+    markdown_sources*: OrderedTable[string, string]
+    markdown_sources_complete*: bool
     ## A command has run in this build, or a script that runs commands or
     ## writes files. Either may have written any of the site's files.
     command_ran*: bool

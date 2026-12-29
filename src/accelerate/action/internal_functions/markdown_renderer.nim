@@ -1,4 +1,4 @@
-import std/[json, strutils]
+import std/[json, strutils, tables]
 import ../../state as state_module
 import ../../config
 import ../../logger
@@ -36,27 +36,61 @@ proc matches(step: Step, path, content: string): bool =
   return step.content_starts_with(content) or
          step.path_contains(path)
 
-proc for_each_matching_member(node: JsonNode, step: Step, callback: proc, current_dotted_path: string = "") =
+proc leaf_text(node: JsonNode): string =
+  case node.kind:
+    of JString: node.getStr
+    of JInt: $node.getInt
+    of JBool: $node.getBool
+    of JFloat: $node.getFloat
+    else: $node
 
+proc for_each_leaf(node: JsonNode, callback: proc (path, content: string) {.closure.},
+                   current_dotted_path: string = "") =
+  if node.kind == JObject:
+    for key, content in node.pairs:
+      content.for_each_leaf(callback, current_dotted_path & "." & key)
+  elif node.kind == JArray:
+    for index, content in node.elems.pairs:
+      content.for_each_leaf(callback, current_dotted_path & "[" & $index & "]")
+  else:
+    callback(current_dotted_path, node.leaf_text)
+
+proc for_each_matching_member(node: JsonNode, step: Step, callback: proc (path, content: string) {.closure.},
+                              current_dotted_path: string = "") =
   proc callback_if_matches(path: string, content: string) =
     if step.matches(path, content):
       callback(path, content)
+  node.for_each_leaf(callback_if_matches, current_dotted_path)
 
-  if node.kind == JObject:
-    for key, content in node.pairs:
-      content.for_each_matching_member(step, callback_if_matches, current_dotted_path & "." & key)
-  elif node.kind == JArray:
-    for index, content in node.elems.pairs:
-      content.for_each_matching_member(step, callback_if_matches, current_dotted_path & "[" & $index & "]")
-  else:
-    var content: string
-    case node.kind:
-      of JString: content = node.getStr
-      of JInt: content = $node.getInt
-      of JBool: content = $node.getBool
-      of JFloat: content = $node.getFloat
-      else: content = $node
-    callback_if_matches(current_dotted_path, content)
+proc markdown_steps(state: state_module.State): seq[Step] =
+  for workflow in state.config.workflows:
+    for step in workflow.steps:
+      if step.module.strip == "@markdown": result.add(step)
+
+proc note_markdown_sources*(state: state_module.State, node: JsonNode, key: seq[string]) =
+  ## Called by `@yaml` with a file's content as it loads it at `key`: note the
+  ## leaves some `@markdown` step will convert, so that step need not walk the
+  ## whole context to find them. A later file loaded over the same path
+  ## replaces the note, as it replaces the value.
+  if not state.markdown_sources_complete: return
+  let steps = state.markdown_steps
+  if steps.len == 0: return
+  proc note(path, content: string) =
+    for step in steps:
+      if step.matches(path, content):
+        state.markdown_sources[path] = content
+        return
+  node.for_each_leaf(note, "." & key.join("."))
+
+proc noted_sources_hold(state: state_module.State, step: Step): bool =
+  ## Whether the noted leaves are still there as they were loaded. A file that
+  ## replaced a subtree another file had loaded leaves notes that do not.
+  for path, content in state.markdown_sources:
+    if step.matches(path, content):
+      let node = state{path}
+      if node.isNil or node.kind in {JObject, JArray} or node.leaf_text != content:
+        return false
+  true
 
 proc changed_parts(state: state_module.State): seq[seq[string]] =
   ## The keys that this build has loaded again, without those inside another.
@@ -84,7 +118,10 @@ proc run*(step: Step, state: state_module.State) =
       let html = markdown(content, markdown_config)
       state{path} = newJString(html)
 
-    if state.loads_changes_only:
+    if state.markdown_sources_complete and state.noted_sources_hold(step):
+      for path, content in state.markdown_sources:
+        if step.matches(path, content): convert(path, content)
+    elif state.loads_changes_only:
       for key in state.changed_parts:
         state.context.getPath(key).for_each_matching_member(step, convert,
                                                             "." & key.join("."))
@@ -92,3 +129,5 @@ proc run*(step: Step, state: state_module.State) =
       state.context.toJson.for_each_matching_member(step, convert)
   finally:
     state.context.arena.popOrigin()
+    # What it converted is HTML now, which another step would read as it is.
+    state.markdown_sources_complete = false
