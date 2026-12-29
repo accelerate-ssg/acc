@@ -25,6 +25,7 @@ import regex
 
 import ../logger
 import arena_context_store
+import ./render_state/content_lookup
 
 type
   GitLookup* = object
@@ -61,6 +62,8 @@ type
     ## `@liquid:partials/head.html`. Detached like `files`. A page reads the
     ## entry of each partial it asks for, found or not, and a change to a
     ## file that can go by that name writes it, which invalidates the page.
+    ## `@content:<path>` entries are kept here too, for the static pages that
+    ## found no mapping at a path (see `use_content_path`).
     partials*: NodeId
     git*: GitLookup
     ## The top-level keys that the `script:` steps of the last build wrote.
@@ -184,6 +187,56 @@ proc change_partials*(ctx: ContextStore, keys: openArray[string]): HashSet[uint3
     try: ctx.arena.setStr(node, $(parseInt(count) + 1))
     finally: ctx.untrack()
     result.incl(ctx.arena.invalidatedBy(ctx.consumer(label)))
+
+const content_path_prefix = "@content:"
+
+proc content_path_key(keys: openArray[string]): string =
+  content_path_prefix & keys.join("/")
+
+proc set_content_path(ctx: ContextStore, key: string, node: NodeId, value: string) =
+  ## Write an entry, as its own consumer, so that the pages that read it can
+  ## be found by what it wrote.
+  discard ctx.track(partial_label(key))
+  try:
+    if node == InvalidNodeId: ctx.arena.objSet(ctx.partials, key, ctx.arena.newStr(value))
+    else: ctx.arena.setStr(node, value)
+  finally: ctx.untrack()
+
+proc use_content_path*(ctx: ContextStore, keys: openArray[string]) =
+  ## Record that the active consumer, a page, looked for a mapping at this path
+  ## and found none. An entry beside the partials' stands for the answer:
+  ## looking it up in the context would record that the page depends on every
+  ## key of the node where the path stops, and that changes whenever any of
+  ## them is bound again, which a list that gets shorter is.
+  ##
+  ## The entry says "0" while a page has found nothing there, and
+  ## `change_content_paths` makes it "1" when there is a mapping, once.
+  let key = content_path_key(keys)
+  var
+    node = InvalidNodeId
+    value = ""
+  ctx.untracked:
+    node = ctx.arena.objGet(ctx.partials, key)
+    if node != InvalidNodeId: value = ctx.arena.getStr(node)
+  if value != "0": ctx.set_content_path(key, node, "0")
+  discard ctx.arena.getStr(ctx.arena.objGet(ctx.partials, key))
+
+proc change_content_paths*(ctx: ContextStore): HashSet[uint32] =
+  ## Write the entries of the paths that pages found no mapping at and that
+  ## have one now, and give the pages that read them. An entry already
+  ## written stays as it is until a page finds nothing there again.
+  var changed: seq[(string, NodeId)]
+  ctx.untracked:
+    for key, entry in objPairs(ctx.arena, ctx.partials):
+      if not key.startsWith(content_path_prefix) or
+          ctx.arena.getStr(entry) != "0": continue
+      let node = ctx.arena.content_node(ctx.root,
+        key[content_path_prefix.len .. ^1].split('/'))
+      if node != InvalidNodeId and ctx.arena.kind(node) == nkObject:
+        changed.add((key, entry))
+  for (key, entry) in changed:
+    ctx.set_content_path(key, entry, "1")
+    result.incl(ctx.arena.invalidatedBy(ctx.consumer(partial_label(key))))
 
 proc lenLike(ctx: ContextStore, id: NodeId): int =
   ## JsonNode.len semantics: objects and arrays are counted, scalars are 0.

@@ -40,9 +40,72 @@ binding is filled in: `src/{posts[slug]}.liquid` with a slug of
 `leaving-node.js` produces `leaving-node.js.html`, and
 `src/feeds/{posts[slug]}.json.liquid` produces `feeds/<slug>.json`.
 
-A static template reads its content by name, for example
-`{{ about.title }}` for `content/about.yaml`. See
-[templates](templates.md#what-a-page-can-read).
+### A static template's own content
+
+A static template outside any dynamic directory gets the content at its own
+path as `item`. Each directory of the template's path is a key, and so is
+its output name without the output's extension. That is the key a content
+file at the same path under `content` loads at:
+
+| Template | Content file | `item` |
+|---|---|---|
+| `src/about.liquid` | `content/about.yaml` | `about` |
+| `src/about.html.liquid` | `content/about.yaml` | `about` |
+| `src/products/return-policy.liquid` | `content/products/return-policy.yaml` | `products.return-policy` |
+| `src/version-1.2.liquid` | `content/version-1.2.yaml` | `version-1.2` |
+| `src/posts/index.liquid` | `content/posts/index.yaml` | `posts.index` |
+
+So `content/about.yaml` with a `title` is `{{ item.title }}` in
+`src/about.liquid`. Only the output's extension goes, because the engine has
+named the output already: `version-1.2.liquid` builds `version-1.2.html` and
+reads `version-1.2`, not `version-1`. `sitemap.xml.liquid` reads `sitemap`.
+
+The content has to be a mapping. When there is none at the path, or it is a
+list (a `content/posts.yaml` that lists the posts, beside `src/posts.liquid`)
+or a single value, `item` is the whole build context, as it was before this
+rule, and the page reads its content by name, `{{ posts }}`. Either way the
+rest of the context is still there by name, `{{ site.name }}`, and a template
+that assigns `item` itself keeps its own value.
+
+The content comes from the context, not from the file, so content loaded with
+a `context_path_prefix` (see [`@yaml`](modules.md#yaml)) is not at the template's
+path, and those pages get the whole context.
+
+### Index pages
+
+A static template named `index` in a directory below the root, like
+`src/posts/index.liquid`, also gets the entries of that directory's content
+as `items`: every mapping in the node at the directory's path, `posts`, but
+the one under `index`, which is the page's own `item`. They come in the order
+of their keys.
+
+```
+content/posts/index.yaml       ->  item of posts/index.html
+content/posts/first-post.yaml  ->  items[0]
+content/posts/second-post.yaml ->  items[1]
+```
+
+```liquid
+<h1>{{ item.title }}</h1>
+{% for post in items %}
+  <a href="/posts/{{ post.slug }}">{{ post.title }}</a>
+{% endfor %}
+```
+
+The rule holds without a `content/posts/index.yaml` too, with the whole
+context as `item`. Entries that are not mappings are left out, and a
+directory whose content is a list, or that has none, gives no `items`. The
+root `src/index.liquid` gets its own content, `content/index.yaml`, but no
+`items`, and a static template with another name gets none either.
+
+A page per entry comes from a [binding](#dynamic-segments) over the same
+node, `src/posts/{posts[slug]}.liquid`. The index entry gets a page of its
+own there only if it has a `slug`; a binding that names pages by key,
+`{posts}`, gives it one at `posts/index.html`, the index page's own path.
+
+Both rules apply outside dynamic directories only. A static template inside
+one keeps that directory's entry, see [nested collections](#nested-collections).
+See also [templates](templates.md#what-a-page-can-read).
 
 ## Dynamic segments
 
@@ -158,9 +221,10 @@ src/{posts[slug]}/index.liquid  ->  public/hello-world/index.html
 
 Those pages are served at `/hello-world` and `/second-post`.
 
-A directory without braces adds to the path and nothing else. In
+A directory without braces adds to the path, and to no binding. In
 `src/blog/{posts[slug]}.liquid`, `blog` does not change where `posts` is
-looked up.
+looked up. For a static template outside a binding, the directories are
+also the keys of [its own content](#a-static-templates-own-content).
 
 ## Nested collections
 

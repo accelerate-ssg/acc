@@ -65,8 +65,7 @@ proc run(step: Step, state: State) =
         if render_item.source_path notin compiled:
           compiled[render_item.source_path] =
             compile_template(state.read_source(src_dir / render_item.source_path))
-        let overlays = page_overlays(state.context.arena, render_item.item_nodes,
-                                     render_item.items_nodes, render_item.output_path)
+        let overlays = page_overlays(state.context, render_item)
         state.add_page(render_item.output_path,
           compiled[render_item.source_path].render(
             state.context.arena, state.context.root, overlays, partials))

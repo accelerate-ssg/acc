@@ -26,6 +26,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `acc clean -d /tmp/out` now deletes `/tmp/out` and `/tmp/out.build-id`, and
   the build id of an absolute destination is written next to it, outside the
   site.
+- A static template outside any dynamic directory gets the content at its own
+  path as `item`, instead of the whole build context: `src/about.liquid` has
+  `content/about.yaml`, and `src/products/return-policy.liquid`
+  `content/products/return-policy.yaml`. Only a mapping counts; without one
+  `item` is the whole context as before. A template that read its content
+  through `item` by name, `{{ item.about.title }}`, now reads
+  `{{ item.title }}`, or `{{ about.title }}` as before. A template that
+  assigns `item` itself is not affected.
+- A static template named `index` below the root, like
+  `src/posts/index.liquid`, gets the mapping entries of `posts`, but `index`,
+  as `items`, ordered by key. They used to be empty.
 
 ## [0.4.0] - 2026-12-29
 

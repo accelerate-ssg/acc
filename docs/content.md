@@ -75,6 +75,22 @@ lists the files rather than by name:
 {% endfor %}
 ```
 
+An index page in the matching directory, `src/services/index.liquid`, gets
+the files as `items` instead, as values and ordered by name, and
+`content/services/index.yaml` as its own `item`, which is not one of them
+([routing](routing.md#index-pages)):
+
+```liquid
+<h1>{{ item.title }}</h1>
+{% for service in items %}
+  <a href="/services/{{ service.slug }}">{{ service.title }}</a>
+{% endfor %}
+```
+
+Any static template finds the file at its own path the same way:
+`src/about.liquid` has `content/about.yaml` as `item`
+([routing](routing.md#a-static-templates-own-content)).
+
 The other way to hold a collection is one file with a list, like
 `posts.yaml` above. A list keeps its order and loops over its entries
 directly, so it suits content that is listed as well as paged over. Pick the
