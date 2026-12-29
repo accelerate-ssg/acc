@@ -1,7 +1,6 @@
 import json, strutils, sequtils, sugar, os, sets, unittest
 import accelerate/portable_path
 
-import accelerate/logger
 import accelerate/config
 import accelerate/types/render_state
 import accelerate/types/render_state/file_list
