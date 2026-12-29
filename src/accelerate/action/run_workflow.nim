@@ -256,9 +256,8 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
     # rule of the engine for its extension, or by the default one that makes
     # `a.jpg` `a.html`, whichever step's glob pulled it in — but nothing writes
     # those, so recording them filled the route table with pairs like
-    # (assets/images/a.jpg, assets/images/a.html). Every pre-0.2 site has a
-    # copy-only workflow, since convertLegacyConfig makes one workflow per
-    # build: entry, so this was the normal case rather than an edge one.
+    # (assets/images/a.jpg, assets/images/a.html). A site with a copy-only
+    # workflow makes that the normal case rather than an edge one.
     #
     # The phantoms were invisible to the page diff in render_filter, whose
     # globs never match an asset, and a trap for anything whose glob does:

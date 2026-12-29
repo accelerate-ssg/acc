@@ -7,7 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Breaking: a config from before acc 0.2 no longer builds. acc used to convert
+  a top-level `build:` list of plugins into workflows, with the 0.1 directory
+  defaults, `content_root` and the old route grammar, where `{a.b}` in a
+  template name grouped collection `a` by `b` when there was no `a.b`. Such a
+  config is now an error that says what it is; write its steps as a workflow
+  and the grouping as `{a[b]}`. `acc init` no longer ignores an empty
+  `accelerate.json` left by acc 0.2.1 and earlier.
+
 ### Changed
+
+- Breaking: `manifest_version: v1` is required in `acc.yaml`. A config
+  without it, or with another value, is an error that names the file and the
+  supported version.
 
 - The engine that renders a template names its output file, not the router.
   Both built-in engines drop their extension and keep what is left when it

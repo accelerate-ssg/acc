@@ -1,4 +1,4 @@
-import unittest
+import unittest, os
 suite "Config Loading Tests":
 
   test "Basic config loading":
@@ -169,12 +169,52 @@ workflows:
 
   # --- New tests below ---
 
-  test "Missing manifest_version defaults to empty string":
+  test "A config without manifest_version is an error naming the version":
+    try:
+      discard loadConfig("name: \"NoVersion\"\nworkflows: []\n")
+      check false
+    except ConfigShapeError as e:
+      check "'manifest_version' is missing" in e.msg
+      check "'v1'" in e.msg
+
+  test "Another manifest_version is an error naming the version":
+    for version in ["v2", "1", "V1"]:
+      try:
+        discard loadConfig("manifest_version: " & version & "\nworkflows: []\n")
+        check false
+      except ConfigShapeError as e:
+        check ("'manifest_version' is '" & version & "'") in e.msg
+        check "supported version is 'v1'" in e.msg
+    try:
+      discard loadConfig("manifest_version: [v1]\n")
+      check false
+    except ConfigShapeError as e:
+      check "supported version is 'v1'" in e.msg
+
+  test "A config from before 0.2 is named as such":
     let yamlStr = """
-name: "NoVersion"
+build:
+  - name: "@yaml"
+  - name: "@mustache"
 """
-    let config = loadConfig(yamlStr)
-    check config.manifestVersion == ""
+    try:
+      discard loadConfig(yamlStr)
+      check false
+    except ConfigShapeError as e:
+      check "before acc 0.2" in e.msg
+      check "no longer reads" in e.msg
+
+  test "read_config names the file of a config with the wrong version":
+    let dir = getTempDir() / "acc_test_config_manifest"
+    createDir(dir)
+    writeFile(dir / "acc.yaml", "manifest_version: v0\n")
+    try:
+      discard read_config(dir, "acc.yaml")
+      check false
+    except SiteError as e:
+      check (dir / "acc.yaml") in e.msg
+      check "supported version is 'v1'" in e.msg
+    removeDir(dir)
 
   test "Config with no workflows has empty workflow list":
     let yamlStr = """
@@ -317,12 +357,6 @@ workflows:
     let workflow = config.workflows[0]
     # When the interpolation key doesn't exist, the placeholder is kept
     check workflow.env == @["APP=${missing.key}"]
-
-  # NOTE: Step with only a comment (no script/command/module) causes a SIGSEGV
-  # in loadStep before the ValueError check is reached. This is a known bug.
-  # test "Step must have script, command, or module":
-  #   expect ValueError:
-  #     discard loadConfig("...")
 
   test "Step extraConfig captures sequence values":
     let yamlStr = """
