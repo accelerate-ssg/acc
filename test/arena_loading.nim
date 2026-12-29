@@ -1,5 +1,5 @@
-## Tests for content loading into the arena-backed context: the YAML
-## LoadProc, origin tagging, NodeId binding, and origin chaining when
+## Tests for content loading into the arena-backed context: what a loaded
+## file creates, origin tagging, NodeId binding, and origin chaining when
 ## the markdown step rewrites loaded leaves.
 
 import std/tables
@@ -9,31 +9,32 @@ import accelerate/state as state_module
 import accelerate/config
 import accelerate/types/context_store
 import accelerate/action/internal_functions/yaml_loader
+import ./content_fixture
 import arena_context_store
 
-suite "Arena loading - yamlLoad":
+suite "Arena loading - a loaded file":
   test "single-document YAML loads as its node":
     var ctx = newContextStore()
-    let node = yamlLoad(ctx.arena, "title: Home\ncount: 3\n", "content/index.yaml")
+    let node = load_file(ctx.arena, "title: Home\ncount: 3\n", "content/index.yaml")
     check ctx.arena.kind(node) == nkObject
     check ctx.arena.getStr(ctx.arena.objGet(node, "title")) == "Home"
     check ctx.arena.getInt(ctx.arena.objGet(node, "count")) == 3
 
   test "multi-document YAML loads as an array":
     var ctx = newContextStore()
-    let node = yamlLoad(ctx.arena, "---\na: 1\n---\nb: 2\n", "content/multi.yaml")
+    let node = load_file(ctx.arena, "---\na: 1\n---\nb: 2\n", "content/multi.yaml")
     check ctx.arena.kind(node) == nkArray
     check ctx.arena.arrLen(node) == 2
 
-  test "JSON content parses through the YAML loader":
+  test "JSON content loads as YAML content does":
     var ctx = newContextStore()
-    let node = yamlLoad(ctx.arena, """{"name": "from json", "list": [1, 2]}""", "content/data.json")
+    let node = load_file(ctx.arena, """{"name": "from json", "list": [1, 2]}""", "content/data.json")
     check ctx.arena.getStr(ctx.arena.objGet(node, "name")) == "from json"
     check ctx.arena.arrLen(ctx.arena.objGet(node, "list")) == 2
 
   test "loaded nodes carry the file's origin":
     var ctx = newContextStore()
-    let node = yamlLoad(ctx.arena, "title: Home\nnested:\n  deep: x\n", "content/index.yaml")
+    let node = load_file(ctx.arena, "title: Home\nnested:\n  deep: x\n", "content/index.yaml")
     let tagged = ctx.arena.nodesFrom("content/index.yaml")
     check node in tagged
     check ctx.arena.objGet(node, "title") in tagged
@@ -43,8 +44,8 @@ suite "Arena loading - yamlLoad":
 
   test "two files stay separately attributed":
     var ctx = newContextStore()
-    let a = yamlLoad(ctx.arena, "x: 1\n", "content/a.yaml")
-    let b = yamlLoad(ctx.arena, "y: 2\n", "content/b.yaml")
+    let a = load_file(ctx.arena, "x: 1\n", "content/a.yaml")
+    let b = load_file(ctx.arena, "y: 2\n", "content/b.yaml")
     check a in ctx.arena.nodesFrom("content/a.yaml")
     check a notin ctx.arena.nodesFrom("content/b.yaml")
     check b in ctx.arena.nodesFrom("content/b.yaml")
@@ -52,7 +53,7 @@ suite "Arena loading - yamlLoad":
 suite "Arena loading - bindPath":
   test "binds a loaded subtree at a key path":
     var ctx = newContextStore()
-    let node = yamlLoad(ctx.arena, "title: Post\n", "content/posts/first.yaml")
+    let node = load_file(ctx.arena, "title: Post\n", "content/posts/first.yaml")
     ctx.bindPath(["posts", "first"], node)
     check ctx.getPath(["posts", "first", "title"]) == %"Post"
     # The bound node is the loaded node itself, not a copy.
@@ -60,7 +61,7 @@ suite "Arena loading - bindPath":
 
   test "intermediates created by binding are untagged":
     var ctx = newContextStore()
-    let node = yamlLoad(ctx.arena, "v: 1\n", "content/deep.yaml")
+    let node = load_file(ctx.arena, "v: 1\n", "content/deep.yaml")
     ctx.bindPath(["a", "b", "leaf"], node)
     let a = ctx.arena.objGet(ctx.root, "a")
     check ctx.arena.getNodeOrigin(a) == InvalidOriginId
@@ -68,9 +69,9 @@ suite "Arena loading - bindPath":
 
   test "rebinding replaces the subtree like a reload does":
     var ctx = newContextStore()
-    let first = yamlLoad(ctx.arena, "v: 1\n", "content/f.yaml")
+    let first = load_file(ctx.arena, "v: 1\n", "content/f.yaml")
     ctx.bindPath(["f"], first)
-    let second = yamlLoad(ctx.arena, "v: 2\n", "content/f.yaml")
+    let second = load_file(ctx.arena, "v: 2\n", "content/f.yaml")
     ctx.bindPath(["f"], second)
     check ctx.getPath(["f", "v"]) == %2
 
@@ -78,7 +79,7 @@ suite "Arena loading - origin chaining":
   test "a computed rewrite chains back to the loaded origin":
     var ctx = newContextStore()
     # Load content, bind it, then rewrite a leaf the way @markdown does.
-    let node = yamlLoad(ctx.arena, "body-markdown: '[//]: # comment'\n", "content/page.yaml")
+    let node = load_file(ctx.arena, "body-markdown: '[//]: # comment'\n", "content/page.yaml")
     ctx.bindPath(["page"], node)
 
     let computed = ctx.arena.registerOrigin(sfComputed, "@markdown")
@@ -97,7 +98,8 @@ suite "Arena loading - origin chaining":
 
   test "a rewrite without a loaded predecessor has plain computed origin":
     var ctx = newContextStore()
-    ctx.setPlainPath(["untagged"], %"plain")
+    let plain = ctx.arena.newStr("plain")
+    ctx.bindPath(["untagged"], plain)
     let computed = ctx.arena.registerOrigin(sfComputed, "@markdown")
     ctx.arena.pushOrigin(computed)
     ctx.setAccPath(["fresh"], %"<p>new</p>")
@@ -234,24 +236,17 @@ suite "Content parsing routes by extension":
 
   test ".json and .yaml give the same tree for the same data":
     let data = """{"a": 1, "b": {"c": [1, 2]}}"""
-    check $contentToJson("x.json", data) == """{"a":1,"b":{"c":[1,2]}}"""
-    check $contentToJson("x.yaml", data) == """{"a":1,"b":{"c":[1,2]}}"""
     check loaded("x.json", data) == """{"a":1,"b":{"c":[1,2]}}"""
     check loaded("x.yaml", data) == """{"a":1,"b":{"c":[1,2]}}"""
 
   test "an empty .json file loads as an empty array, not a parse error":
     # The YAML path rendered an empty stream as [], and std/json raises on
     # empty input; a content file that loaded before must keep loading.
-    check contentToJson("x.json", "") == newJArray()
-    check contentToJson("x.json", "   \n ") == newJArray()
     check loaded("x.json", "") == "[]"
     check loaded("x.json", "   \n ") == "[]"
 
   test ".json takes the std/json path, .yaml still accepts YAML":
     # Unquoted keys are YAML, not JSON: proof the extension decides.
-    check contentToJson("x.yaml", "a: 1")["a"].getInt == 1
     check loaded("x.yaml", "a: 1") == """{"a":1}"""
-    expect JsonParsingError:
-      discard contentToJson("x.json", "a: 1")
     expect JsonParsingError:
       discard loadContent("x.json", "a: 1")

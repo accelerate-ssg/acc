@@ -1,97 +1,22 @@
 ## The content loaders build arena nodes straight from the parsers. They have
-## to give what the JsonNode path gave: `fromJson(contentToJson(...))`.
+## to give what the JsonNode path gave: `fromJson(contentToJson(...))`, merged
+## into the context with `mergePath`. That path is gone; what it gave is in
+## direct_loaders.frozen.txt, taken from it in the commit that froze it.
 ##
 ## Besides the inputs below, every .yaml, .yml and .json file under the
-## directories in ACC_CONTENT_DIRS (separated by ':') is compared, without
-## being copied anywhere.
+## directories in ACC_CONTENT_DIRS (separated by ':') is loaded, without
+## being copied anywhere. That is a load-only check: those files are not
+## frozen, so there is nothing to compare what they load as with.
 
 import std/[json, math, os, sequtils, sets, strutils, tables, unittest]
 import yaml/[native, parser]
 import arena_context_store
 import accelerate/action/internal_functions/yaml_loader
 
-proc same_value(a: Arena, x: NodeId, b: Arena, y: NodeId): bool =
-  ## The same tree, whatever the ids: kinds, values, keys and their order.
-  ## Floats compare by their bits, so that -0.0 is not 0.0, and NaN is NaN.
-  let n = a.nodes[uint32(x)]
-  let m = b.nodes[uint32(y)]
-  if n.kind != m.kind: return false
-  case n.kind
-  of nkNull: true
-  of nkBool: n.boolVal == m.boolVal
-  of nkInt: n.intVal == m.intVal
-  of nkFloat:
-    (n.floatVal.isNaN and m.floatVal.isNaN) or
-      cast[uint64](n.floatVal) == cast[uint64](m.floatVal)
-  of nkString:
-    a.readString(n.strOffset, n.strLen) == b.readString(m.strOffset, m.strLen)
-  of nkArray:
-    if n.childLen != m.childLen: return false
-    for i in 0'u32 ..< n.childLen:
-      if not same_value(a, a.children[n.childOffset + i], b, b.children[m.childOffset + i]):
-        return false
-    true
-  of nkObject:
-    if n.entryCount != m.entryCount: return false
-    for i in 0'u32 ..< n.entryCount:
-      let e = a.entries[n.entryOffset + i]
-      let f = b.entries[m.entryOffset + i]
-      if a.readString(e.keyOffset, e.keyLen) != b.readString(f.keyOffset, f.keyLen) or
-         not same_value(a, e.valueNode, b, f.valueNode):
-        return false
-    true
-
-proc same_node(n, m: Node): bool =
-  ## Node records alike, field by field.
-  if n.kind != m.kind: return false
-  case n.kind
-  of nkNull: true
-  of nkBool: n.boolVal == m.boolVal
-  of nkInt: n.intVal == m.intVal
-  of nkFloat: cast[uint64](n.floatVal) == cast[uint64](m.floatVal) or
-              (n.floatVal.isNaN and m.floatVal.isNaN)
-  of nkString: n.strOffset == m.strOffset and n.strLen == m.strLen and n.strCap == m.strCap
-  of nkArray: n.childOffset == m.childOffset and n.childLen == m.childLen and
-              n.childCap == m.childCap
-  of nkObject: n.entryOffset == m.entryOffset and n.entryCount == m.entryCount and
-               n.entryCap == m.entryCap and n.indexOffset == m.indexOffset
-
-proc same_arena*(a, b: Arena): bool =
-  ## Every buffer alike: what one did to its arena, the other did to its own.
-  if a.nodes.len != b.nodes.len: return false
-  for i in 0 ..< a.nodes.len:
-    if not same_node(a.nodes[i], b.nodes[i]): return false
-  a.strings == b.strings and a.entries == b.entries and a.children == b.children and
-    a.keyIndex == b.keyIndex and a.stringFreeList == b.stringFreeList and
-    a.sources == b.sources and a.origins == b.origins and
-    a.nodeOrigins == b.nodeOrigins and a.accesses == b.accesses
-
-proc has_nil(j: JsonNode, open: var HashSet[pointer]): bool =
-  ## A nil or a cycle: what an undefined or recursive alias leaves.
-  if j.isNil or cast[pointer](j) in open: return true
-  open.incl(cast[pointer](j))
-  defer: open.excl(cast[pointer](j))
-  case j.kind
-  of JArray: j.elems.anyIt(it.has_nil(open))
-  of JObject: toSeq(j.pairs).anyIt(it[1].has_nil(open))
-  else: false
-
 type Outcome = object
   error: string     ## the exception's type, empty when it loaded
   arena: Arena
   root: NodeId
-
-proc old_path(path, data: string): Outcome =
-  result.arena = initArena()
-  try:
-    let j = contentToJson(path, data)
-    var open: HashSet[pointer]
-    if j.has_nil(open):
-      result.error = "nil"
-    else:
-      result.root = result.arena.fromJson(j)
-  except CatchableError as e:
-    result.error = $e.name
 
 proc new_path(path, data: string): Outcome =
   try:
@@ -103,30 +28,17 @@ proc new_path(path, data: string): Outcome =
 
 # ─── Frozen results of the JsonNode path ────────────────────────────────
 #
-# What the JsonNode path gave, written once to direct_loaders.frozen.txt, one
-# JSON object per line: `key`, the case, and `value`, what it gave. With
-# ACC_FREEZE set, the test writes the file instead of reading it.
+# What the JsonNode path gave, in direct_loaders.frozen.txt, one JSON object
+# per line: `key`, the case, and `value`, what it gave.
 
 const frozen_file = currentSourcePath().parentDir / "direct_loaders.frozen.txt"
-let freezing = existsEnv("ACC_FREEZE")
-var
-  frozen: Table[string, string]
-  frozen_out: File
-if freezing:
-  frozen_out = open(frozen_file, fmWrite)
-else:
-  for line in lines(frozen_file):
-    let entry = parseJson(line)
-    frozen[entry["key"].getStr] = entry["value"].getStr
+var frozen: Table[string, string]
+for line in lines(frozen_file):
+  let entry = parseJson(line)
+  frozen[entry["key"].getStr] = entry["value"].getStr
 
 proc matches_frozen(key, value: string): bool =
-  ## Whether `value` is what was frozen for `key`. While freezing, records it.
-  if freezing:
-    doAssert key notin frozen, "a key twice: " & key
-    frozen[key] = value
-    frozen_out.writeLine($(%*{"key": key, "value": value}))
-    frozen_out.flushFile()
-    return true
+  ## Whether `value` is what was frozen for `key`.
   key in frozen and frozen[key] == value
 
 proc outcome_text(o: Outcome): string =
@@ -135,37 +47,19 @@ proc outcome_text(o: Outcome): string =
   if o.error != "": "error " & o.error else: "tree " & $o.arena.toJson(o.root)
 
 proc compare(key, path, data: string): string =
-  ## Empty when the two agree, otherwise what differs.
-  let old = old_path(path, data)
+  ## Empty when the loader gives what the JsonNode path gave, otherwise what
+  ## differs.
+  if key notin frozen: return "nothing frozen for " & key
   let new = new_path(path, data)
-  if key != "" and not matches_frozen(key, if old.error == "nil": "nil" else: old.outcome_text):
-    return "not what was frozen for " & key
-  if old.error == "nil":
-    # The old path cannot go on with this; the new one rejects it.
+  if frozen[key] == "nil":
+    # A nil or a cycle in the old tree, which it could not go on with; the
+    # new path rejects it.
     if new.error != "YamlConstructionError":
       return "a nil or cycle in the old tree, and the new path gave " &
         (if new.error == "": "a tree" else: new.error)
     return ""
-  if old.error != new.error:
-    return "old: " & (if old.error == "": "a tree" else: old.error) &
-      ", new: " & (if new.error == "": "a tree" else: new.error)
-  if old.error == "" and not same_value(old.arena, old.root, new.arena, new.root):
-    return "different trees: " & $old.arena.toJson(old.root) & " and " &
-      $new.arena.toJson(new.root)
-  if old.error == "":
-    # Through the LoadProc, into an arena that tracks, the old and the new
-    # loader leave the same arena behind, record for record.
-    var a = initArena()
-    var b = initArena()
-    a.pushConsumer(7)
-    b.pushConsumer(7)
-    let oid = a.registerOrigin(sfYaml, path)
-    a.pushOrigin(oid)
-    discard a.fromJson(contentToJson(path, data))
-    a.popOrigin()
-    discard b.yamlLoad(data, path)
-    if not same_arena(a, b):
-      return "yamlLoad leaves a different arena than fromJson did"
+  if new.outcome_text != frozen[key]:
+    return "old: " & frozen[key] & ", new: " & new.outcome_text
 
 const yaml_cases = [
   # Empty streams and documents
@@ -266,6 +160,8 @@ suite "Direct loaders give the tree of the JsonNode path":
     expect YamlConstructionError: discard loadContent("x.yaml", "a: &x\n  b: *x\n")
 
   test "every content file of the sites in ACC_CONTENT_DIRS":
+    # Load-only: these files are not in the frozen results, so all this
+    # checks is that each of them loads.
     var files = 0
     for dir in corpus_dirs():
       for path in walkDirRec(dir):
@@ -275,7 +171,8 @@ suite "Direct loaders give the tree of the JsonNode path":
         if "/node_modules/" in path or "/.git/" in path: continue
         inc files
         checkpoint path
-        check compare("", path, readFile(path)) == ""
+        let loaded = new_path(path, readFile(path))
+        check loaded.error == ""
     if corpus_dirs().len > 0:
       check files > 0
       echo "  compared ", files, " files"
@@ -283,8 +180,9 @@ suite "Direct loaders give the tree of the JsonNode path":
 # ─── Reconciling with the context ───────────────────────────────────────
 #
 # The loader merges what it parsed into the context arena to arena. Run it
-# beside the JsonNode path it replaced, `mergePath(key, contentToJson(...))`
-# as `parse` called it, over the same files, and compare the two contexts.
+# over files that change, step by step, and compare the context after each
+# step with what the JsonNode path it replaced, `mergePath(key,
+# contentToJson(...))` as `parse` called it, left there.
 
 import std/[random, tables, algorithm]
 import accelerate/state as state_module
@@ -297,7 +195,6 @@ import ./content_fixture
 type Pair = object
   dir: string
   state: State          ## loaded by yaml_loader.run, as a build does
-  old: ContextStore     ## loaded the way parse did before
 
 proc content_extension(file: string): bool =
   let lower = file.toLowerAscii
@@ -309,78 +206,22 @@ proc new_pair(name: string): Pair =
   createDir(result.dir)
   result.state = State(config: Config(), context: newContextStore())
   result.state.config.directories.content = result.dir
-  result.old = newContextStore()
 
 proc write(p: Pair, file, text: string) =
   createDir((p.dir / file).parentDir)
   writeFile(p.dir / file, text)
 
-proc load_old(p: Pair) =
-  for native in walkDirRec(p.dir, relative = true):
-    let file = native.portable
-    if not file.content_extension: continue
-    var stack = newKeyStack()
-    stack.mark()
-    stack.add_file_path(file)
-    let path = p.dir / file
-    discard p.old.track("@load " & path)
-    let origin = p.old.arena.registerOrigin(sfYaml, path)
-    p.old.arena.pushOrigin(origin)
-    try: p.old.mergePath(stack.atoms, contentToJson(path, readFile(path)))
-    finally:
-      p.old.arena.popOrigin()
-      p.old.untrack()
-
 proc load(p: Pair) =
   tables.clear(p.state.source_texts)  # as at the end of a build
   yaml_loader.run(Step(extraConfig: %*{"glob": "**/*.{yml,yaml,json}"}), p.state)
-  p.load_old()
 
 proc read_all(p: Pair, label: string) =
   ## A page that reads everything, the same in both.
-  for ctx in [p.state.context, p.old]:
-    discard ctx.track(label)
-    discard ctx.arena.toJson(ctx.root)
-    ctx.untrack()
+  let ctx = p.state.context
+  discard ctx.track(label)
+  discard ctx.arena.toJson(ctx.root)
+  ctx.untrack()
 
-type Record = (AccessKind, NodeId, uint32, uint32)
-
-proc records(a: Arena, writes: bool): seq[Record] =
-  for r in a.accesses:
-    if (r.kind == akWrite) == writes:
-      result.add((r.kind, r.nodeId, r.edge, r.consumerId))
-
-proc differences(p: Pair): seq[string] =
-  ## What tells the two contexts apart, other than the reads the loader
-  ## leaves out.
-  let a = p.old.arena
-  let b = p.state.context.arena
-  if $p.old.toJson != $p.state.context.toJson: result.add("toJson")
-  if a.nodes.len != b.nodes.len: result.add("node count")
-  else:
-    for i in 0 ..< a.nodes.len:
-      if not same_node(a.nodes[i], b.nodes[i]):
-        result.add("node " & $i)
-        break
-  if a.strings != b.strings: result.add("strings")
-  if a.entries != b.entries: result.add("entries")
-  if a.children != b.children: result.add("children")
-  if a.keyIndex != b.keyIndex: result.add("keyIndex")
-  if a.stringFreeList != b.stringFreeList: result.add("free list")
-  if a.origins != b.origins: result.add("origins")
-  if a.nodeOrigins != b.nodeOrigins: result.add("node origins")
-  if p.old.consumer_names != p.state.context.consumer_names: result.add("consumers")
-  if a.records(writes = true) != b.records(writes = true): result.add("writes")
-  let old_reads = a.records(writes = false)
-  let new_reads = b.records(writes = false)
-  if new_reads.len > old_reads.len or
-     not (new_reads.toHashSet <= old_reads.toHashSet):
-    result.add("reads the old path did not make")
-  for label in p.old.consumer_names:
-    if label.startsWith("@load "):
-      if a.invalidatedBy(p.old.consumer(label)) !=
-         b.invalidatedBy(p.state.context.consumer(label)):
-        result.add("stale for " & label)
 
 proc fnv(text: string): string =
   ## FNV-1a, 64 bits: a digest that does not depend on Nim's own hash.
@@ -478,10 +319,10 @@ proc state_text(ctx: ContextStore, dir: string): JsonNode =
      "writes": short(ctx.records_text(dir, writes = true)),
      "stale": stale, "origins": short(ctx.origins_text(dir))}
 
-proc frozen_state(p: Pair, old: ContextStore): string =
-  ## What the JsonNode path left, and the reads the loader made, which are
-  ## fewer than the old path's. Readable where short, digests where not.
-  var j = old.state_text(p.dir)
+proc frozen_state(p: Pair): string =
+  ## What the context holds, to compare with what the JsonNode path left, and
+  ## the reads the loader made, which were fewer than the old path's.
+  var j = p.state.context.state_text(p.dir)
   j["reads"] = %short(p.state.context.records_text(p.dir, writes = false))
   $j
 
@@ -498,9 +339,7 @@ proc check_sequence(name: string, files: openArray[(string, seq[string])]) =
         else: p.write(file, versions[i])
     p.load()
     checkpoint name & ", step " & $i
-    check p.differences.len == 0
-    if p.differences.len > 0: echo "    ", p.differences
-    check matches_frozen(name & ", step " & $i, p.frozen_state(p.old))
+    check matches_frozen(name & ", step " & $i, p.frozen_state)
     p.read_all("@page step " & $i)
 
 var r = initRand(20261221)
@@ -550,7 +389,7 @@ proc mutate(j: JsonNode, depth: int): JsonNode =
       result[k] = mutate(result[k], depth - 1)
   else: discard
 
-suite "Reconciling arena to arena, beside the JsonNode path":
+suite "Reconciling arena to arena, as the JsonNode path did":
   test "a value changed":
     check_sequence("value", [("posts.yaml", @[
       "- slug: first\n  title: One\n- slug: second\n  title: Two\n",
@@ -703,8 +542,7 @@ suite "Loading a file is all or nothing, and an unchanged one changes nothing":
     let strings = p.state.context.arena.strings
     for i in 1 .. 3:
       p.load()
-      check p.differences.len == 0
-      check matches_frozen("nan, load " & $i, p.frozen_state(p.old))
+      check matches_frozen("nan, load " & $i, p.frozen_state)
       check p.state.context.arena.nodeCount == nodes
       check p.state.context.arena.strings == strings
       check p.state.context.arena.writeSet(
@@ -713,41 +551,18 @@ suite "Loading a file is all or nothing, and an unchanged one changes nothing":
 # ─── Putting back what a selective build set aside ──────────────────────
 #
 # `put_back` merges the nodes a selective build made into those it set aside.
-# It used to turn them into a JsonNode first; the reference below is that
-# code. The two have to leave the same context and make the same pages
-# stale. They need not create the same nodes: the new one binds the nodes
-# the build made where the old one made copies of them.
-
-import std/importutils
-privateAccess(ContextStore)
-
-proc old_put_back(ctx: ContextStore) =
-  for keys in toSeq(ctx.aside.keys).reversed:
-    let before = ctx.aside[keys]
-    var
-      now, parent: NodeId
-      value: JsonNode
-    ctx.untracked:
-      now = ctx.lookupPath(keys)
-      if now != InvalidNodeId:
-        parent = ctx.lookupPath(keys[0 ..< keys.len - 1])
-        if before != InvalidNodeId:
-          value = ctx.arena.toJson(now)
-          ctx.arena.objSet(parent, keys[^1], before)
-    if now == InvalidNodeId: continue
-    if before == InvalidNodeId: ctx.arena.objSet(parent, keys[^1], now)
-    else: ctx.mergePath(keys, value)
-  for key in ctx.hidden: ctx.unbindPath([key])
-  ctx.aside.clear()
-  ctx.hidden.clear()
-  ctx.sets_aside = false
+# It used to turn them into a JsonNode first, and content was loaded with
+# `mergePath` of a JsonNode. What that left is frozen: the same context, the
+# same stale pages, and the same pages for the build after. Not the same
+# nodes: `put_back` binds the nodes the build made where the old one made
+# copies of them, so it may make fewer.
 
 type Scenario = object
   first, second: seq[(seq[string], JsonNode)]
   script: JsonNode   ## what a script writes, or nil
   reads: seq[seq[string]]
 
-proc play(s: Scenario, old: bool): ContextStore =
+proc play(s: Scenario): ContextStore =
   ## A build that loads everything, pages that read, then one that loads
   ## only `second` and settles.
   let ctx = newContextStore()
@@ -756,7 +571,7 @@ proc play(s: Scenario, old: bool): ContextStore =
     # As parse does: the file's origin on what it creates.
     let origin = ctx.arena.registerOrigin(sfYaml, key.join("/"))
     ctx.arena.pushOrigin(origin)
-    if old: ctx.mergePath(key, value) else: ctx.load(key, value)
+    ctx.load(key, value)
     ctx.arena.popOrigin()
     ctx.untrack()
   discard ctx.track("@page everything")
@@ -776,7 +591,7 @@ proc play(s: Scenario, old: bool): ContextStore =
     # As parse does: the file's origin on what it creates.
     let origin = ctx.arena.registerOrigin(sfYaml, key.join("/"))
     ctx.arena.pushOrigin(origin)
-    if old: ctx.mergePath(key, value) else: ctx.load(key, value)
+    ctx.load(key, value)
     ctx.arena.popOrigin()
     ctx.untrack()
     if ctx.is_aside(key): ctx.arena.clearTracking(loader)
@@ -789,11 +604,11 @@ proc play(s: Scenario, old: bool): ContextStore =
   discard ctx.arena.toJson(ctx.root)
   ctx.untrack()
   discard ctx.track("@context")
-  if old: ctx.old_put_back() else: ctx.put_back()
+  ctx.put_back()
   ctx.untrack()
   ctx
 
-proc next_build(ctx: ContextStore, s: Scenario, old: bool): HashSet[string] =
+proc next_build(ctx: ContextStore, s: Scenario): HashSet[string] =
   ## The pages that a build after it renders, when it loads `second` changed
   ## once more.
   discard ctx.track("@page after")
@@ -802,10 +617,9 @@ proc next_build(ctx: ContextStore, s: Scenario, old: bool): HashSet[string] =
   var writers: HashSet[uint32]
   for (key, value) in s.second:
     writers.incl(ctx.track("@load " & key.join("/")))
-    # A script can have made what holds the key a list, which raises in both.
+    # A script can have made what holds the key a list, which raises.
     let changed = if value.kind == JObject: %*{"changed": 1} else: %*[1]
-    try:
-      if old: ctx.mergePath(key, changed) else: ctx.load(key, changed)
+    try: ctx.load(key, changed)
     except ValueError: discard
     ctx.untrack()
   for id in ctx.arena.invalidatedBy(writers):
@@ -816,22 +630,17 @@ proc labels(ctx: ContextStore, ids: HashSet[uint32]): seq[string] =
   result.sort()
 
 proc compare_put_back(key: string, s: Scenario): seq[string] =
-  let a = s.play(old = true)
-  let b = s.play(old = false)
-  if $a.toJson != $b.toJson: result.add("toJson: " & $a.toJson & " / " & $b.toJson)
-  if a.arena.invalidatedBy(a.consumer("@context")) != b.arena.invalidatedBy(b.consumer("@context")):
+  if key notin frozen: return @["nothing frozen for " & key]
+  let old = parseJson(frozen[key])
+  let b = s.play()
+  if short($b.toJson) != old["context"].getStr:
+    result.add("toJson: " & old["context"].getStr & " / " & $b.toJson)
+  if %b.labels(b.arena.invalidatedBy(b.consumer("@context"))) != old["stale"]:
     result.add("stale pages")
-  if b.arena.nodeCount > a.arena.nodeCount: result.add("more nodes")
-  let old_context = $a.toJson
-  let old_stale = a.labels(a.arena.invalidatedBy(a.consumer("@context")))
-  let old_nodes = a.arena.nodeCount
-  let old_next = a.next_build(s, old = true)
-  if old_next != b.next_build(s, old = false): result.add("pages of the next build")
-  if not matches_frozen(key, $(%*{"context": short(old_context), "stale": old_stale,
-                                   "nodes": old_nodes, "next": toSeq(old_next).sorted})):
-    result.add("not what was frozen")
+  if b.arena.nodeCount > old["nodes"].getInt: result.add("more nodes")
+  if %toSeq(b.next_build(s)).sorted != old["next"]: result.add("pages of the next build")
 
-suite "Putting back what was set aside, beside the JsonNode path":
+suite "Putting back what was set aside, as the JsonNode path did":
   test "by hand":
     let posts = %*[{"slug": "a", "title": "One"}, {"slug": "b", "title": "Two"}]
     let site = %*{"name": "x", "nav": ["a", "b"]}

@@ -8,9 +8,6 @@ export render_state
 export context_store
 
 type
-  ContextKeyFormatError* = object of ValueError
-  ContextNodeAssignmentError* = object of ValueError
-
   BuildFailure* = object
     step*: string     ## the module, script or command, or empty when the
                       ## build failed outside of one

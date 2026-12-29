@@ -1,24 +1,18 @@
-## The build context, backed by an arena instead of a JsonNode tree.
+## The build context, held in an arena.
 ##
-## JsonNode remains the exchange currency at most boundaries: values come in
-## as JsonNode (scripts) and go out as JsonNode (template engines, the render
-## state calculation), while the tree between those boundaries lives in the
-## arena. Content files are parsed into an arena of their own and merged
-## from there (`mergePath` with an arena). This is what later lets the arena track which
-## consumer read which node, and answer what a changed file invalidates.
+## Content files are parsed into an arena of their own and merged from there
+## (`mergePath`), so that unchanged nodes keep their ids. The arena records
+## which consumer read and wrote which node, which is what answers what a
+## changed file invalidates. Template engines and scripts read the arena
+## directly; JsonNode is left where values cross from older code: `@markdown`
+## (`setAccPath`, `getPath`), script write-back (`applyScriptChanges`) and
+## `toJson`.
 ##
-## Two write semantics exist because two did before:
-##
-##   setPlainPath — the std/json `{}=` behavior yaml_loader relied on when
-##   state.context was a JsonNode: plain keys, missing intermediates become
-##   objects, no array syntax, no empty-key skipping.
-##
-##   setAccPath — the State-level `{}=` behavior from global_state: `key[i]`
-##   array syntax, empty atoms skipped, arrays padded with nulls up to the
-##   index, missing intermediates vivified.
-##
-## Reads mirror the State-level `{}`: plain keys only, any miss or null
-## yields JNull. Reads return materialized copies, never live views.
+## `setAccPath` is the State-level `{}=` from global_state: `key[i]` array
+## syntax, empty atoms skipped, arrays padded with nulls up to the index,
+## missing intermediates vivified. `getPath` mirrors the State-level `{}`:
+## plain keys only, any miss or null yields JNull, and a materialized copy,
+## never a live view.
 
 import std/[algorithm, json, sequtils, sets, strutils, tables, streams, times, os, options]
 import regex
@@ -281,11 +275,6 @@ proc unbindPath*(ctx: ContextStore, keys: openArray[string]) =
   ctx.arena.retireSubtree(previous)
   discard ctx.arena.objDelete(target, keys[^1])
 
-proc setPlainPath*(ctx: ContextStore, keys: openArray[string], value: JsonNode) =
-  ## Port of std/json's `{}=`: plain keys, missing intermediates become
-  ## objects, the last key is assigned.
-  ctx.bindPath(keys, ctx.arena.fromJson(value))
-
 proc setAccPath*(ctx: ContextStore, keys: openArray[string], value: JsonNode) =
   ## Faithful port of the State-level `{}=` from global_state, including
   ## its quirks: a bare `key[]` resolves the index against the length of
@@ -348,17 +337,12 @@ proc toJson*(ctx: ContextStore): JsonNode =
   ## Materialize the whole context as a JsonNode tree.
   ctx.arena.toJson(ctx.root)
 
-proc mergeNode(ctx: ContextStore, id: NodeId, j: JsonNode,
-               strict_keys: bool): bool =
-  ## Reconcile an arena node with a JsonNode in place where possible, so
-  ## unchanged nodes keep their identity and produce no write records.
-  ## Returns false when the caller must rebind instead: the kind changed
-  ## or an array shrank.
-  ##
-  ## strict_keys decides what an object whose key set or key order
-  ## differs means: content reloads rebind it (removals and reordering
-  ## must take effect, and a fresh build must be indistinguishable),
-  ## script write-back merges what is there and lets removed keys linger.
+proc mergeNode(ctx: ContextStore, id: NodeId, j: JsonNode): bool =
+  ## Reconcile an arena node with what a script left, in place where
+  ## possible, so unchanged nodes keep their identity and produce no write
+  ## records. Returns false when the caller must rebind instead: the kind
+  ## changed or an array shrank. An object merges whatever its keys: those
+  ## the script removed linger.
   let k = ctx.arena.kind(id)
   case j.kind
   of JString:
@@ -381,18 +365,9 @@ proc mergeNode(ctx: ContextStore, id: NodeId, j: JsonNode,
     k == nkNull
   of JObject:
     if k != nkObject: return false
-    if strict_keys:
-      # The key sequence must match exactly; otherwise this container is
-      # rebound wholesale. Additions, removals and reorderings all land
-      # here — element-level precision is for value changes.
-      if ctx.arena.objLen(id) != j.len: return false
-      var index = 0
-      for key in j.keys:
-        if ctx.arena.objGetKey(id, index) != key: return false
-        inc index
     for key, val in j:
       let child = ctx.arena.objGet(id, key)
-      if child == InvalidNodeId or not ctx.mergeNode(child, val, strict_keys):
+      if child == InvalidNodeId or not ctx.mergeNode(child, val):
         if child != InvalidNodeId:
           ctx.arena.retireSubtree(child)
         ctx.arena.objSet(id, key, ctx.arena.fromJson(val))
@@ -403,7 +378,7 @@ proc mergeNode(ctx: ContextStore, id: NodeId, j: JsonNode,
     if j.len < existing: return false
     for i in 0 ..< existing:
       let element = ctx.arena.arrGet(id, i)
-      if not ctx.mergeNode(element, j[i], strict_keys):
+      if not ctx.mergeNode(element, j[i]):
         # One element changed shape: rebind that slot, not the array.
         ctx.arena.retireSubtree(element)
         ctx.arena.arrSet(id, i, ctx.arena.fromJson(j[i]))
@@ -421,28 +396,20 @@ proc lookupPath*(ctx: ContextStore, keys: openArray[string]): NodeId =
     if result == InvalidNodeId:
       return InvalidNodeId
 
-proc mergePath*(ctx: ContextStore, keys: openArray[string], value: JsonNode) =
-  ## Bind value at a plain key path, merging into the existing subtree
-  ## when one is there: unchanged nodes keep their NodeIds and produce
-  ## no write records, so reloading a file invalidates only the readers
-  ## of what actually changed in it.
-  let existing = ctx.lookupPath(keys)
-  if existing == InvalidNodeId or not ctx.mergeNode(existing, value, strict_keys = true):
-    ctx.bindPath(keys, ctx.arena.fromJson(value))
-
 # ─── Reconciling with another tree in arena form ─────────────────────
 #
-# `mergeNode` with a JsonNode turned into arena nodes: the subtree it is
-# compared with is read from an arena, straight from its buffers and without
-# recording anything there. The context side is read and written as
-# `mergeNode` does, so the writes, their order and the buffers they leave are
-# the same; it records fewer reads, since what was read twice there is read
-# once here.
+# The subtree the context is compared with is read from an arena, straight
+# from its buffers and without recording anything there. On the context
+# side, a node that is the same keeps its id and records no write; one that
+# changed value is written in place; one that changed kind, an object whose
+# key sequence changed (keys added, removed or reordered) and an array that
+# shrank are rebound, so that a fresh build is indistinguishable. These are
+# the writes, in the order, that merging a JsonNode of the same tree made
+# before (test/direct_loaders.frozen.txt).
 #
-# Where `mergeNode` creates nodes with `fromJson`, the source node is either
-# copied with `copySubtree` (`adopt = false`, from another arena) or bound as
-# it is (`adopt = true`, from the context's own arena). Only object keys in
-# the same sequence merge (`strict_keys = true`).
+# A node the context does not have is either copied with `copySubtree`
+# (`adopt = false`, from another arena) or bound as it is (`adopt = true`,
+# from the context's own arena).
 
 proc same_bytes(a: Arena, aOffset, aLen: uint32, b: ptr Arena, bOffset, bLen: uint32): bool {.inline.} =
   aLen == bLen and
@@ -477,7 +444,7 @@ proc mergeFrom(ctx: ContextStore, id: NodeId, src: ptr Arena, sid: NodeId,
     true
   of nkFloat:
     if k != nkFloat: return false
-    # `!=`, as mergeNode compares: NaN is written again every time.
+    # `!=`: NaN is written again every time, as it always was.
     if ctx.arena.nodes[uint32(id)].floatVal != s.floatVal: ctx.arena.setFloat(id, s.floatVal)
     true
   of nkBool:
@@ -528,10 +495,11 @@ proc mergePathFrom(ctx: ContextStore, keys: openArray[string], src: ptr Arena,
     ctx.bindPath(keys, fresh)
 
 proc mergePath*(ctx: ContextStore, keys: openArray[string], src: Arena, root: NodeId) =
-  ## `mergePath` of the subtree at `root` of another arena, such as one a
-  ## content file was parsed into: what it creates in the context is copied
-  ## from there. Gives the context what `mergePath(keys, src.toJson(root))`
-  ## gives, node for node and write for write, and records nothing in `src`.
+  ## Bind the subtree at `root` of another arena, such as one a content file
+  ## was parsed into, at a plain key path, merging into the existing subtree
+  ## when one is there: reloading a file invalidates only the readers of what
+  ## actually changed in it. What it creates in the context is copied from
+  ## `src`, and nothing is recorded there.
   if unsafeAddr(src) == unsafeAddr(ctx.arena):
     raise newException(ValueError, "mergePath: the source is the context's own arena")
   ctx.mergePathFrom(keys, unsafeAddr src, root, adopt = false)
@@ -592,7 +560,7 @@ proc applyScriptChanges*(ctx: ContextStore, j: JsonNode) =
   proc apply() =
     for key, val in j:
       let child = ctx.arena.objGet(ctx.root, key)
-      if child == InvalidNodeId or not ctx.mergeNode(child, val, strict_keys = false):
+      if child == InvalidNodeId or not ctx.mergeNode(child, val):
         ctx.arena.objSet(ctx.root, key, ctx.arena.fromJson(val))
   for key in j.keys:
     if key notin ctx.script_keys: ctx.script_keys.add(key)
@@ -607,9 +575,6 @@ proc applyScriptChanges*(ctx: ContextStore, j: JsonNode) =
         if there == InvalidNodeId or key in ctx.hidden: val
         else: ctx.arena.toJson(there)))
     apply()
-
-proc `$`*(ctx: ContextStore): string =
-  $ctx.toJson
 
 # ─── Cache ───────────────────────────────────────────────────────────
 
@@ -694,11 +659,3 @@ proc loadCache*(path: string): Option[tuple[store: ContextStore, stamp: Time]] =
     result = some((store, stamp))
   except CatchableError as e:
     warn "Ignoring unreadable context cache: ", e.msg
-
-proc `{}=`*(ctx: ContextStore, keys: varargs[string], value: JsonNode) =
-  ## Same call shape yaml_loader used when the context was a JsonNode,
-  ## with the same (std/json) semantics.
-  ctx.setPlainPath(keys, value)
-
-proc `{}`*(ctx: ContextStore, keys: varargs[string]): JsonNode =
-  ctx.getPath(keys)

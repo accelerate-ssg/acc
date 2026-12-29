@@ -9,11 +9,12 @@ import accelerate/render_filter
 import accelerate/plugins/git_filter
 import accelerate/script/types
 import accelerate/script/state_host
+import ./content_fixture
 
 suite "the state a script sees":
   setup:
     let ctx = newContextStore()
-    ctx.setPlainPath(["site"], %*{"name": "Åcme", "year": 2026, "rate": 1.5,
+    ctx.load(["site"], %*{"name": "Åcme", "year": 2026, "rate": 1.5,
                                   "live": true, "none": nil, "tags": ["a", "b"]})
     let
       host = new_state_host(ctx)
@@ -45,7 +46,7 @@ suite "pages a script makes stale":
 
   proc load(state: State, data: JsonNode) =
     discard state.context.track("@load " & content)
-    for key, value in data: state.context.mergePath([key], value)
+    for key, value in data: state.context.load([key], value)
     state.context.untrack()
 
   proc stale_after(state: State, data: JsonNode): HashSet[string] =

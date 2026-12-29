@@ -87,7 +87,6 @@ proc open_site*(config: sink Config, options = SiteOptions()): Site {.gcsafe.} =
     result.state.config.outputMode = options.output
     result.state.config.useCache = options.use_cache
     applyEngineGlobs(result.state.config)
-    registerContentLoaders(result.state)
 
 proc open_site*(root: string, options = SiteOptions()): Site {.gcsafe.} =
   ## Read the site's config. Raises `SiteError` when that is missing or wrong.
