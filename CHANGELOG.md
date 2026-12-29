@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `leaving-node.js`, still builds `leaving-node.js.html`. A template engine plugin
   names its outputs with `output_name`; one without it, and a file no engine
   claims, keeps the old rule.
+- Behaviour change: an absolute path given to `--src`, `--destination`,
+  `--work` or `--build` is used as given, as the same path in `acc.yaml`
+  already was. Until now the flags put it below the site root, so
+  `acc build -d /tmp/out site` wrote to `site/tmp/out`. A relative path is
+  below the site root as before. This reaches `acc clean` too:
+  `acc clean -d /tmp/out` now deletes `/tmp/out` and `/tmp/out.build-id`, and
+  the build id of an absolute destination is written next to it, outside the
+  site.
 
 ## [0.4.0] - 2026-12-29
 

@@ -28,6 +28,8 @@ Build/Dev options:
   -d, --destination DIR  Destination directory override
   -w, --work DIR         Work directory override
   -b, --build DIR        Build directory override
+                         For these four, a relative DIR is below the
+                         project root and an absolute one is used as given
   -p, --port PORT        Port for `acc dev`. Without it, the first free
                          port at or above 1331 is used, so several sites
                          can be served at once
@@ -77,10 +79,10 @@ proc fail*(message: string) {.noreturn.} =
   stderr.writeLine message
   quit(1)
 
-proc parse_command_line*(): Command =
+proc parse_command_line*(argv = commandLineParams()): Command =
   let
     version_string = "Accelerate " & application_version & ", built at " & CompileDate & " " & CompileTime & " using Nim " & NimVersion
-    args = docopt(help, version = version_string)
+    args = docopt(help, argv, version = version_string)
 
   proc given(name: string): string =
     if args[name]: $args[name] else: ""
@@ -120,18 +122,15 @@ proc parse_command_line*(): Command =
   of "silent": result.log_level = lvlNone
   else: discard
 
-  # A directory given here is always below the root, also when it starts with
-  # a slash.
-  let root = result.root
-  proc directory(name: string): string =
-    if args[name]: root / $args[name] else: ""
-
+  # A directory is passed on as given, so that it means what the same value in
+  # acc.yaml does: `read_config` keeps an absolute one and puts a relative one
+  # below the root.
   result.options = SiteOptions(
     config: $args["--config"],
-    source: directory("--src"),
-    destination: directory("--destination"),
-    work: directory("--work"),
-    build: directory("--build"),
+    source: given("--src"),
+    destination: given("--destination"),
+    work: given("--work"),
+    build: given("--build"),
     use_cache: not bool(args["--no-cache"]),
     # Nothing shares the files a dev server writes, while a production build's
     # may be hardlinked into earlier releases.
@@ -144,3 +143,9 @@ proc parse_command_line*(): Command =
       result.options.output = parseEnum[OutputMode](mode)
     except ValueError:
       fail("Invalid --output " & mode & ": expected " & OutputMode.toSeq.join(" or "))
+
+proc overrides*(command: Command): Directories =
+  ## The directories given on the command line, for `read_config`.
+  Directories(src: command.options.source,
+              destination: command.options.destination,
+              work: command.options.work, build: command.options.build)

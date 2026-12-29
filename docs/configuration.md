@@ -48,8 +48,8 @@ acc build --config staging.yaml
 
 ## Directories
 
-Every directory is relative to the site root. acc has no defaults for them,
-so name all of them.
+A relative directory is below the site root, and an absolute one is used as
+given. acc has no defaults for them, so name all of them.
 
 | Key | What it holds |
 |---|---|
@@ -62,7 +62,14 @@ so name all of them.
 | `build` | Created before every build and deleted by `acc clean`. |
 
 `--src`, `--destination`, `--work` and `--build` override the matching entry
-for one run.
+for one run. They take a path as the entry does: a relative one is below the
+site root, not the directory acc is run from, and an absolute one is used as
+given.
+
+```sh
+acc build --destination /srv/www/example --work /var/cache/example .
+```
+
 Use a separate `work` for each `destination`, since the cache describes one
 output directory.
 
