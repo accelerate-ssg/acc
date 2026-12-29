@@ -4,15 +4,14 @@
 ## produces values, never new template text, so a data value containing braces
 ## or parentheses is inert.
 ##
-## Expansion reads the context arena directly and never writes it: scopes and
-## elements travel as NodeIds, so every read the router performs is visible to
-## the access log when a consumer is pushed. The item, items and parent carried
-## by a produced RenderStateItem are materialized JsonNode copies, as they
-## effectively were before (parent was always a copy; item and items froze at
-## the step boundary).
+## Expansion reads the context arena directly and never writes it: scopes,
+## elements and the chain `$parent` walks travel as NodeIds, so every read the
+## router performs is visible to the access log when a consumer is pushed. A
+## produced RenderStateItem carries the nodes behind its item and items, which
+## the engines read when they render the page.
 ##
 ## Router behaviour is specified by test/path_router_spec.nim, which drives
-## this implementation through the JsonNode compatibility overload.
+## this implementation through test/routing.nim.
 
 import json, strutils, sets, tables
 import std/options
@@ -22,7 +21,6 @@ import arena_context_store
 import ../render_state
 import ../context_store
 import ./path_template
-import ./node_to_string
 import ./content_lookup
 import ../../output_name
 
@@ -35,21 +33,17 @@ type
       ## then the scope is the group rather than one element.
     elements: seq[NodeId]
       ## The elements the enclosing binding contributed.
-    bound: JsonNode
-      ## What a deeper binding reports as parent, carrying its own parent so
-      ## templates can walk up. nil at the root, and nil once a segment has
-      ## merged several elements, because then there is no single parent.
-    bound_parent: JsonNode
-      ## What a literal template at this level reports as parent.
+    bound: seq[NodeId]
+      ## What `$parent` reads in a deeper binding: the element the enclosing
+      ## binding bound, then the one it was bound under, and so on outwards.
+      ## Empty at the root, and empty again once a segment has merged several
+      ## elements, because then there is no single parent.
     key: string
 
 
-proc normalize(node: JsonNode): string =
+proc normalize(arena: Arena, id: NodeId): string =
   ## The single conversion used both to name a page and to compare in a filter,
   ## so a name and the filter that selects it can never disagree.
-  node_to_string(node).strip()
-
-proc normalize(arena: Arena, id: NodeId): string =
   case arena.kind(id)
   of nkNull: ""
   of nkString: arena.getStr(id).strip()
@@ -58,33 +52,9 @@ proc normalize(arena: Arena, id: NodeId): string =
   of nkBool: ($arena.getBool(id)).strip()
   else: ($arena.toJson(id)).strip()
 
-proc as_set(node: JsonNode): HashSet[string] =
+proc as_set(arena: Arena, id: NodeId): HashSet[string] =
   ## Both sides of a comparison become sets, a scalar being a set of one, so a
   ## foreign key holding "junkkari" or ["junkkari"] behaves the same way.
-  result = initHashSet[string]()
-
-  if node.isNil:
-    return
-
-  case node.kind
-  of JArray:
-    for element in node:
-      if element.kind == JObject or element.kind == JArray:
-        warn "Ignoring a non scalar value in a comparison: ", $element
-      else:
-        let text = normalize(element)
-        if text.len > 0:
-          result.incl(text)
-  of JObject:
-    warn "An object cannot be compared: ", $node
-  of JNull:
-    discard
-  else:
-    let text = normalize(node)
-    if text.len > 0:
-      result.incl(text)
-
-proc as_set(arena: Arena, id: NodeId): HashSet[string] =
   result = initHashSet[string]()
 
   if id == InvalidNodeId:
@@ -108,13 +78,6 @@ proc as_set(arena: Arena, id: NodeId): HashSet[string] =
     if text.len > 0:
       result.incl(text)
 
-proc dig(node: JsonNode, path: seq[string]): JsonNode =
-  result = node
-  for atom in path:
-    if result.isNil or result.kind != JObject:
-      return nil
-    result = result{atom}
-
 proc dig(arena: Arena, id: NodeId, path: seq[string]): NodeId =
   result = id
   for atom in path:
@@ -122,17 +85,38 @@ proc dig(arena: Arena, id: NodeId, path: seq[string]): NodeId =
       return InvalidNodeId
     result = arena.objGet(result, atom)
 
-proc resolve_reference(frame: Frame, reference: Reference, source_path: string): JsonNode =
+proc dig_parent(arena: Arena, chain: seq[NodeId], path: seq[string]): NodeId =
+  ## `$parent.a.b`: the path read from the first element of the chain. While
+  ## the walk is still on the chain, the atom `parent` steps to the next
+  ## element out, and so hides an attribute of that name; once an attribute
+  ## has been read, or the chain has no element further out, `parent` is an
+  ## attribute like any other.
+  var level = 0
+  result = chain[0]
+  for atom in path:
+    if result == InvalidNodeId or arena.kind(result) != nkObject:
+      return InvalidNodeId
+    if level >= 0 and atom == "parent" and level + 1 < chain.len:
+      level.inc
+      result = chain[level]
+    else:
+      level = -1
+      result = arena.objGet(result, atom)
+
+proc resolve_reference(arena: Arena, frame: Frame, reference: Reference,
+                       source_path: string): HashSet[string] =
   case reference.kind
   of refKey:
-    return %frame.key
+    result = initHashSet[string]()
+    let text = frame.key.strip()
+    if text.len > 0: result.incl(text)
   of refParent:
-    if frame.bound.isNil:
+    if frame.bound.len == 0:
       raise newException(ValueError,
         "$parent is not available in '" & source_path &
         "' because the enclosing segment merged several elements onto one page." &
         " Use $key, or bind a single element.")
-    return dig(frame.bound, reference.path)
+    result = as_set(arena, dig_parent(arena, frame.bound, reference.path))
 
 proc names_for(arena: Arena, element: NodeId, default_name: string,
                selector: Selector): seq[string] =
@@ -235,7 +219,7 @@ proc group_elements(
       let
         filter = binding.filter.get()
         left = as_set(arena, dig(arena, element, filter.attribute))
-        right = as_set(resolve_reference(frame, filter.reference, source_path))
+        right = resolve_reference(arena, frame, filter.reference, source_path)
 
       if (left * right).len == 0:
         continue
@@ -250,44 +234,9 @@ proc join_path(prefix, addition: string): string =
   if prefix.len > 0: prefix & "/" & addition
   else: addition
 
-proc materialize(arena: Arena, nodes: seq[NodeId]): JsonNode =
-  ## A scope: one node is itself, several are the group as an array, none
-  ## is null.
-  case nodes.len
-  of 0:
-    result = newJNull()
-  of 1:
-    result = arena.toJson(nodes[0])
-  else:
-    result = newJArray()
-    for node in nodes:
-      result.add(arena.toJson(node))
-
-proc materialize_all(arena: Arena, nodes: seq[NodeId]): JsonNode =
-  ## An element list: always an array, however many there are.
-  result = newJArray()
-  for node in nodes:
-    result.add(arena.toJson(node))
-
-type RootItemCache* = ref object
-  ## Memoizes the root-scope compatibility copy across one render-state
-  ## calculation. A static template with no content of its own at its path
-  ## takes the whole context as item (spec C26b), and materializing that per
-  ## file made
-  ## render-state calculation allocate context-size × static-file-count:
-  ## an asset-heavy 450-template site churned 23GB, and a 1900-template
-  ## multilingual one was OOM-killed. The copy is read-only for engines,
-  ## so one calculation pass can share a single instance.
-  json: JsonNode
-  filled: bool
-
-proc newRootItemCache*(): RootItemCache =
-  RootItemCache()
-
 proc calculate_render_state_items_for*(
   store: ContextStore,
   source_path: string,
-  root_cache: RootItemCache = nil,
   output_name: OutputNamer = default_output_name
 ): seq[RenderStateItem] =
   ## `output_name` is the rule of the engine that renders the template, which
@@ -304,8 +253,7 @@ proc calculate_render_state_items_for*(
     Frame(
       scope: @[store.root],
       elements: @[],
-      bound: nil,
-      bound_parent: nil,
+      bound: @[],
       key: ""
     )
   )]
@@ -339,29 +287,9 @@ proc calculate_render_state_items_for*(
               if own != InvalidNodeId: item_nodes = @[own]
               items_nodes = store.arena.content_items(store.root, lookup)
 
-          # The materialized item/items are compatibility copies for
-          # engines that still take JsonNode — not a dependency of the
-          # routing itself, so they are built unattributed. The nodes
-          # carry the real identity.
-          var item_json, items_json: JsonNode
-          let cacheable = root_cache != nil and item_nodes == @[store.root]
-          store.untracked:
-            if cacheable:
-              if not root_cache.filled:
-                root_cache.json = materialize(store.arena, item_nodes)
-                root_cache.filled = true
-              item_json = root_cache.json
-            else:
-              item_json = materialize(store.arena, item_nodes)
-            items_json = materialize_all(store.arena, items_nodes)
           result.add(init_render_state_item(
             source_path = source_path,
             output_path = joined,
-            render = true,
-            item = item_json,
-            items = items_json,
-            key = frame.key,
-            parent = frame.bound_parent,
             item_nodes = item_nodes,
             items_nodes = items_nodes,
             content = lookup
@@ -386,55 +314,21 @@ proc calculate_render_state_items_for*(
           single = elements.len == 1
 
         if is_last:
-          var item_json, items_json: JsonNode
-          store.untracked:
-            item_json = if single: store.arena.toJson(elements[0]) else: newJNull()
-            items_json = materialize_all(store.arena, elements)
           result.add(init_render_state_item(
             source_path = source_path,
             output_path = joined,
-            render = true,
-            item = item_json,
-            items = items_json,
-            key = name,
-            parent = frame.bound,
             item_nodes = if single: elements else: @[],
             items_nodes = elements
           ))
         else:
-          var bound: JsonNode = nil
-
-          if single:
-            # Stays tracked: $parent references resolve against this copy
-            # during deeper routing, so the element it captures is a real
-            # routing dependency.
-            bound = store.arena.toJson(elements[0])
-            if not frame.bound.isNil:
-              bound["parent"] = frame.bound
-
           next.add((joined, Frame(
             scope: elements,
             elements: elements,
-            bound: bound,
-            bound_parent: frame.bound,
+            bound: if single: elements[0] & frame.bound else: @[],
             key: name
           )))
 
     frontier = next
-
-proc calculate_render_state_items_for*(
-  context: JsonNode,
-  source_path: string,
-  output_name: OutputNamer = default_output_name
-): seq[RenderStateItem] =
-  ## JsonNode compatibility overload: loads the context into a transient
-  ## arena and routes against it. This is the entry point the router spec
-  ## drives, so the spec exercises the arena implementation unchanged.
-  var store = newContextStore()
-  if not context.isNil:
-    store.root = store.arena.fromJson(context)
-  store.calculate_render_state_items_for(source_path,
-    output_name = output_name)
 
 when isMainModule:
   import std/[sequtils, unittest]
@@ -443,7 +337,9 @@ when isMainModule:
     output_name(file_name, ".liquid")
 
   proc routed(ctx: JsonNode, file: string): seq[string] =
-    ctx.calculate_render_state_items_for(file, output_name = liquid_name)
+    let store = newContextStore()
+    store.root = store.arena.fromJson(ctx)
+    store.calculate_render_state_items_for(file, output_name = liquid_name)
       .mapIt(it.output_path)
 
   suite "file_router: output names":
