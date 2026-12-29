@@ -33,7 +33,9 @@ proc checkManifestVersion(yaml: YamlNode) =
   ## A config says which format it is written in, and acc reads one. The
   ## format from before 0.2, a top-level `build:` list of plugins, has no
   ## `manifest_version` and is named as what it is.
-  if safeGet(yaml, "workflows").isNone and safeGet(yaml, "build").isSome:
+  let build = safeGet(yaml, "build")
+  if safeGet(yaml, "workflows").isNone and build.isSome and
+      build.get.kind == ySequence:
     raise newException(ConfigShapeError,
       "this is a config from before acc 0.2, with a top-level 'build' list. " &
       "acc no longer reads that format: declare 'workflows' and " &

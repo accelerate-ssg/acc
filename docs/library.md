@@ -57,7 +57,7 @@ These are for programs that do more of what the command does:
 
 | Name | What it does |
 |---|---|
-| `read_config(root, file, overrides)`, `open_site(config, options)` | The two halves of `open_site(root, options)`, for a host that looks at the config or makes its own. |
+| `read_config(root, file, overrides)`, `open_site(config, options)` | The two halves of `open_site(root, options)`, for a host that looks at the config or makes its own. `read_config` raises `SiteError` for a file without `manifest_version: v1`; a `Config` the host makes itself is taken as it is. |
 | `site.run_workflow(name)` | Runs one workflow, as `acc run` does. It renders no pages. |
 | `site.previous_build`, `site.cache_problem` | When the build in the cache was made, if it can be continued from, and if there is one that cannot, why. |
 | `site.config`, `site.directories`, `site.context` | The config, its directories as absolute paths, and a copy of the site's state as JSON. |
