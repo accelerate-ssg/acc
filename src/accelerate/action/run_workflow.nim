@@ -192,8 +192,7 @@ proc pages_are_unaffected(state: State, page_globs: seq[Glob]): bool =
   # Nor is there a page that shows the id of a changed file, or that a failed
   # build has left.
   state.compute_stale()
-  if state.render_filter.all or state.render_filter.pages.len > 0 or
-     state.render_filter.modules_all.len > 0:
+  if state.render_filter.all or state.render_filter.pages.len > 0:
     return false
   # A workflow whose condition was not met the last time has no pages yet.
   state.context.previous_outputs.anyIt(
@@ -241,9 +240,12 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
       return
 
     # Calculate render state for this workflow's steps. The router's
-    # context reads are attributed to a per-workflow router consumer, so
-    # a data change can later be recognized as making the route table
-    # itself stale.
+    # context reads are attributed to a per-workflow router consumer. No
+    # page is rendered for them, since the routes are calculated and
+    # compared again in every build, but a script that writes what only the
+    # router read still sets `context_changed` through them
+    # (`add_written_by`), so that `pages_are_unaffected` does not skip the
+    # routing.
     discard state.context.track("@router " & workflow.name)
     try:
       state.render_state =

@@ -39,7 +39,7 @@ type
     root*: NodeId
     ## Consumer registry: the arena tracks consumers as bare uint32 ids,
     ## these map them to human-meaningful labels — "@load <file>",
-    ## "@router <workflow>", "@step <module>", one per render item later.
+    ## "@router <workflow>", "@step <module>", "@page <output>".
     consumer_names*: seq[string]
     consumer_ids: Table[string, uint32]
     ## The pages the previous build routed, as (source, output) pairs:
