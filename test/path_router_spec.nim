@@ -27,11 +27,20 @@
 ##      filter, so a name and its filter can never disagree.
 ##   5. $key is always available. $parent is available only when the enclosing
 ##      segment produced exactly one element.
+##   6. The engine that renders a template names its output, from the file name
+##      as written and before any binding expands. Both built-in engines drop
+##      their extension and keep a known output ending (`sitemap.xml.liquid`
+##      builds `sitemap.xml`), adding `.html` otherwise. A value's dots are
+##      never an ending.
 
 import json, sequtils, sugar, unittest
 
 import accelerate/types/render_state
 import accelerate/types/render_state/file_router
+import accelerate/output_name
+
+proc liquid_name(file_name: string): string {.nimcall, raises: [].} =
+  output_name(file_name, ".liquid")
 
 
 proc paths(items: seq[RenderStateItem]): seq[string] =
@@ -395,3 +404,38 @@ suite "path router: static templates":
     let results = ctx.calculate_render_state_items_for("products/{products[id]}.mustache")
 
     check results.len == 0
+
+
+suite "path router: output names":
+
+  test "N1 a plain template builds html":
+    let results = (%* {}).calculate_render_state_items_for("about.liquid",
+      output_name = liquid_name)
+    check results.paths == @["about.html"]
+
+  test "N2 an html ending before the engine's is kept, not doubled":
+    let results = (%* {}).calculate_render_state_items_for("om-oss/about.html.liquid",
+      output_name = liquid_name)
+    check results.paths == @["om-oss/about.html"]
+
+  test "N3 a known ending names a non-html output":
+    let results = (%* {}).calculate_render_state_items_for("sitemap.xml.liquid",
+      output_name = liquid_name)
+    check results.paths == @["sitemap.xml"]
+
+  test "N4 a value with a dot in it is not an ending":
+    let ctx = %* { "posts": [ { "slug": "leaving-node.js" }, { "slug": "feed.xml" } ] }
+    let results = ctx.calculate_render_state_items_for("{posts[slug]}.liquid",
+      output_name = liquid_name)
+    check results.paths == @["leaving-node.js.html", "feed.xml.html"]
+
+  test "N5 an ending after a binding is kept":
+    let ctx = %* { "posts": [ { "slug": "a" } ] }
+    let results = ctx.calculate_render_state_items_for("feeds/{posts[slug]}.json.liquid",
+      output_name = liquid_name)
+    check results.paths == @["feeds/a.json"]
+
+  test "N6 a literal name's unknown ending gets html":
+    let results = (%* {}).calculate_render_state_items_for("version-1.2.liquid",
+      output_name = liquid_name)
+    check results.paths == @["version-1.2.html"]

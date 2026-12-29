@@ -97,6 +97,7 @@ trailing `/`.
 | `about.html` | `/about` |
 | `blog/index.html` | `/blog` |
 | `blog/hello-world.html` | `/blog/hello-world` |
+| `sitemap.xml` | `/sitemap.xml` |
 
 A dynamic template gets the path its entry was routed to, so a shared head
 partial can build the canonical URL without a field on every page:
@@ -194,6 +195,8 @@ fields.
 
 ## Output files
 
-Every page is written as an `.html` file, whatever the template is called.
-`sitemap.xml.liquid` produces `sitemap.xml.html`, so a sitemap, a
-`robots.txt` or a feed has to be a static file that `@copy` copies.
+The engine names the file a template writes: it drops its own extension and
+adds `.html`, unless the name already ends in an output extension. So
+`about.liquid` and `about.html.liquid` both produce `about.html`, while
+`sitemap.xml.liquid` produces `sitemap.xml` and `robots.txt.mustache`
+`robots.txt`. [Routing](routing.md#static-templates) lists the extensions.

@@ -83,8 +83,14 @@ proc run(step: Step, state: State) =
     raise newException(ValueError, $failed.len & " page(s) failed to render: " &
       failed.join(", "))
 
+proc output_name(file_name: string): string {.nimcall, raises: [].} =
+  ## `about.mustache` and `about.html.mustache` build `about.html`, and
+  ## `sitemap.xml.mustache` builds `sitemap.xml`: see `output_name.nim`.
+  output_name(file_name, ".mustache")
+
 let plugin* = TemplateEnginePlugin(
   name: "mustache",
   extensions: @[".mustache"],
-  run: run
+  run: run,
+  output_name: output_name
 )

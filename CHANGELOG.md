@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The engine that renders a template names its output file, not the router.
+  Both built-in engines drop their extension and keep what is left when it
+  ends in an output extension, adding `.html` otherwise: `sitemap.xml.liquid`
+  builds `sitemap.xml` instead of `sitemap.xml.html`, and `about.html.liquid`
+  builds `about.html`. `about.liquid` still builds `about.html`, and a page
+  named by a value with a dot in it, `{posts[slug]}.liquid` with
+  `leaving-node.js`, still builds `leaving-node.js.html`. A template engine plugin
+  names its outputs with `output_name`; one without it, and a file no engine
+  claims, keeps the old rule.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

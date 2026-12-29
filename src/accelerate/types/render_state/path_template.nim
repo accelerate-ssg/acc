@@ -15,6 +15,8 @@
 import strutils, os
 import std/options
 
+import ../../output_name
+
 type
   ReferenceKind* = enum
     refKey
@@ -173,11 +175,15 @@ proc parse_segment(raw: string): Segment =
     suffix: suffix
   )
 
-proc parse_path_template*(source_path: string): PathTemplate =
-  ## The extension is dropped here; expansion appends .html instead.
+proc parse_path_template*(source_path: string,
+    name: OutputNamer = default_output_name): PathTemplate =
+  ## The file name is given its output name here, as written and before any
+  ## binding expands, by the rule of the engine that renders it: a value with
+  ## a dot in it can then never be taken for an extension.
   let
-    (directory, filename, _) = source_path.split_file()
-    bare = if directory.len > 0: directory & "/" & filename else: filename
+    (directory, filename) = source_path.split_path()
+    named = name(filename)
+    bare = if directory.len > 0: directory & "/" & named else: named
 
   var segments: seq[Segment] = @[]
 
