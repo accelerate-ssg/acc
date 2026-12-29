@@ -12,7 +12,6 @@ const
   DARK_RED = Color( 0xff0000 )
   RED =      Color( 0xff5f5f )
   ORANGE =   Color( 0xffaf00 )
-  YELLOW =   Color( 0xffd700 )
   GREEN =    Color( 0x5faf5f )
   BLUE =     Color( 0x5fafff )
   TEXT =     Color( 0xdadada )
@@ -40,19 +39,12 @@ proc set_parsing_context*( context: string ) = {.gcsafe.}:
 proc get_parsing_context*(): string = {.gcsafe.}:
   parsing_context
 
-template posInfo*(): (string, int, int) =
-  instantiationInfo(fullPaths = true)
-
 proc source_path*(filename: string): string =
   ## The part of a compile-time path from `/src/` on, or all of it when it
   ## has none.
   let filename = filename.replace('\\', '/')
   let index = filename.rfind("/src/")
   if index >= 0: filename[index .. ^1] else: filename
-
-template echo_with_line_info*( args: varargs[untyped] ) =
-  let (filename, line, column) = instantiationInfo(fullPaths = true)
-  echo filename.source_path, "(", line, ",", column, "): ", args
 
 var logger*: StructuredLogger
   ## The entries kept to be written as a file, nil unless something asks for

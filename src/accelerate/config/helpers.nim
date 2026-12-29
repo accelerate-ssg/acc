@@ -1,4 +1,4 @@
-proc getGenericConfig*(config: Config, path: varargs[string]): JsonNode =
+proc getGenericConfig(config: Config, path: varargs[string]): JsonNode =
   ## Walks the passthrough config by path. A segment addressing an array is
   ## its index, so `domains[0]` arrives here as @["domains", "0"] — see
   ## split_config_path.
@@ -17,7 +17,7 @@ proc getGenericConfig*(config: Config, path: varargs[string]): JsonNode =
     else:
       return newJNull()
 
-proc split_config_path*(path: string): seq[string] =
+proc split_config_path(path: string): seq[string] =
   ## Splits an interpolation path into the segments getGenericConfig walks.
   ## Dots separate object keys and a trailing `[n]` is an array index, so
   ## `domains[0]` becomes @["domains", "0"] and `a.b[1].c` becomes
@@ -43,21 +43,6 @@ proc interpolate(value: string, config: Config): string =
     proc (m: RegexMatch2, s: string): string =
       let path = split_config_path(s[m.group(0)])
       config.getGenericConfig(path).getStr(s[m.boundaries]))
-
-proc interpolateJsonNode(node: JsonNode, config: Config): JsonNode =
-  case node.kind
-  of JString:
-    result = newJString(interpolate(node.getStr, config))
-  of JObject:
-    result = newJObject()
-    for key, value in node.pairs:
-      result[key] = interpolateJsonNode(value, config)
-  of JArray:
-    result = newJArray()
-    for item in node.items:
-      result.add(interpolateJsonNode(item, config))
-  else:
-    result = node
 
 type ConfigShapeError* = object of ValueError
   ## A config value has the wrong YAML shape (mapping where a string was
