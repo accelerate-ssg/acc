@@ -7,7 +7,6 @@ import ./accelerate
 import ./accelerate/logger
 import ./accelerate/config
 import ./acc/[changes, cli]
-import ./accelerate/action/run_workflow
 import ./acc/[clean, dev_server, init]
 import ./accelerate/types/render_state/file_list
 

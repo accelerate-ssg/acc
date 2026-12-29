@@ -8,9 +8,7 @@ import ../output
 import ./shared_types
 import ../action/internal_functions/step_helpers
 import ../render_filter
-import arena_context_store
 import pitchfork/liquid_lib
-import ../page_context
 import ./page_overlays
 # Registers git_object_id, whose reads land in the page consumer tracked below.
 import ./git_filter

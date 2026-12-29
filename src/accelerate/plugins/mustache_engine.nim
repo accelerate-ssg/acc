@@ -9,9 +9,7 @@ import ../output
 import ./shared_types
 import ../action/internal_functions/step_helpers
 import ../render_filter
-import ../page_context
 import ./page_overlays
-import arena_context_store
 
 proc load_partials(step: Step, state: State): Table[string, string] =
   ## Load the partials a template can reference, keyed the way it

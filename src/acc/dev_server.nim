@@ -13,7 +13,7 @@
 ##   through a Channel; the dispatcher polls the channel. Nothing else
 ##   crosses threads.
 
-import asynchttpserver, asyncdispatch, os, strutils, ws, random, sequtils, json, terminal, uri
+import asynchttpserver, asyncdispatch, os, strutils, ws, random, sequtils, json, uri
 import std/[sets, options]
 when defined(windows):
   from std/winlean import WSAEADDRINUSE
