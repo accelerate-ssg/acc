@@ -23,6 +23,7 @@ import ../render_state
 import ../context_store
 import ./path_template
 import ./node_to_string
+import ../../output_name
 
 type
   Frame = object
@@ -285,11 +286,14 @@ proc calculate_render_state_items_for*(
   store: ContextStore,
   source_path: string,
   legacy_paths: bool = false,
-  root_cache: RootItemCache = nil
+  root_cache: RootItemCache = nil,
+  output_name: OutputNamer = default_output_name
 ): seq[RenderStateItem] =
+  ## `output_name` is the rule of the engine that renders the template, which
+  ## names the page; the router only expands what it named.
   result = @[]
 
-  let template_path = parse_path_template(source_path)
+  let template_path = parse_path_template(source_path, output_name)
 
   if template_path.segments.len == 0:
     return
@@ -334,7 +338,7 @@ proc calculate_render_state_items_for*(
               items_json = materialize_all(store.arena, frame.elements)
           result.add(init_render_state_item(
             source_path = source_path,
-            output_path = joined & ".html",
+            output_path = joined,
             render = true,
             item = item_json,
             items = items_json,
@@ -384,7 +388,7 @@ proc calculate_render_state_items_for*(
             items_json = materialize_all(store.arena, elements)
           result.add(init_render_state_item(
             source_path = source_path,
-            output_path = joined & ".html",
+            output_path = joined,
             render = true,
             item = item_json,
             items = items_json,
@@ -417,7 +421,8 @@ proc calculate_render_state_items_for*(
 proc calculate_render_state_items_for*(
   context: JsonNode,
   source_path: string,
-  legacy_paths: bool = false
+  legacy_paths: bool = false,
+  output_name: OutputNamer = default_output_name
 ): seq[RenderStateItem] =
   ## JsonNode compatibility overload: loads the context into a transient
   ## arena and routes against it. This is the entry point the router spec
@@ -425,4 +430,25 @@ proc calculate_render_state_items_for*(
   var store = newContextStore()
   if not context.isNil:
     store.root = store.arena.fromJson(context)
-  store.calculate_render_state_items_for(source_path, legacy_paths)
+  store.calculate_render_state_items_for(source_path, legacy_paths,
+    output_name = output_name)
+
+when isMainModule:
+  import std/[sequtils, unittest]
+
+  proc liquid_name(file_name: string): string {.nimcall, raises: [].} =
+    output_name(file_name, ".liquid")
+
+  proc routed(ctx: JsonNode, file: string): seq[string] =
+    ctx.calculate_render_state_items_for(file, output_name = liquid_name)
+      .mapIt(it.output_path)
+
+  suite "file_router: output names":
+    test "the engine's rule names the page":
+      check (%* {}).routed("about.liquid") == @["about.html"]
+      check (%* {}).routed("about.html.liquid") == @["about.html"]
+      check (%* {}).routed("sitemap.xml.liquid") == @["sitemap.xml"]
+
+    test "a value's dots are not an ending":
+      let ctx = %* {"posts": [{"slug": "leaving-node.js"}]}
+      check ctx.routed("{posts[slug]}.liquid") == @["leaving-node.js.html"]

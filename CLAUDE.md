@@ -16,6 +16,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/types/render_
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/types/render_state/file_list.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/page_context.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/portable_path.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/output_name.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/workflow_condition.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/script/engine.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/action/internal_functions/plain_headings.nim
@@ -141,6 +142,11 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 **Render State** (`src/accelerate/types/render_state/`):
 - Tracks files to process: source path, output path, render flag, item/items data
 - `calculate.nim` computes render state from config, steps, and context
+- The engine that renders a template names its output: the router asks the
+  plugin for the template's extension (`output_namer` in `registry.nim`) for
+  the file name as written, before bindings expand. Both built-in engines use
+  `output_name.nim`: drop the engine's extension, keep a known output ending
+  (`sitemap.xml.liquid` -> `sitemap.xml`), add `.html` otherwise
 - `path_template.nim` parses a template path once into segments, and
   `file_router.nim` expands them against the context. A binding is
   `{[.]collection[(attribute = $key|$parent.x)][attribute[[]]]}`; the user
@@ -240,7 +246,8 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 
 **Plugin System** (`src/accelerate/plugins/`):
 - Template engines register via `registry.nim` by name and file extensions
-- `shared_types.nim` defines `TemplateEnginePlugin` (name, extensions, run proc)
+- `shared_types.nim` defines `TemplateEnginePlugin` (name, extensions, run
+  proc, and `output_name`, which names a template's output file)
 - Built-in engines: `mustache_engine.nim` (`.mustache`), `liquid_engine.nim` (`.liquid`)
 - `run_workflow.nim` checks the plugin registry before hardcoded module dispatch
 - New engines can be added by implementing the plugin interface and calling `registerEngine`

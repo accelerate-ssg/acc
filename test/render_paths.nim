@@ -7,6 +7,7 @@ import accelerate/types/render_state
 import accelerate/types/render_state/file_list
 import accelerate/types/render_state/file_router
 import accelerate/page_context
+import accelerate/plugins/[registry, liquid_engine, mustache_engine]
 import arena_context_store
 
 # ============================================================================
@@ -48,6 +49,40 @@ suite "Multiple file extensions":
     let results = ctx.calculate_render_state_items_for("page.html")
     check results.len == 1
     check results[0].output_path == "page.html"
+
+
+suite "The engine names the output":
+  registerEngine("liquid", liquid_engine.plugin)
+  registerEngine("mustache", mustache_engine.plugin)
+
+  proc routed(ctx: JsonNode, file: string): seq[string] =
+    ctx.calculate_render_state_items_for(file,
+      output_name = output_namer(file)).map((r) => r.output_path)
+
+  test "about.liquid builds about.html":
+    check (%* {}).routed("version-1.2.liquid") == @["version-1.2.html"]
+    check (%* {}).routed("about.liquid") == @["about.html"]
+
+  test "about.html.liquid builds about.html":
+    check (%* {}).routed("about.html.liquid") == @["about.html"]
+
+  test "sitemap.xml.liquid builds sitemap.xml":
+    check (%* {}).routed("sitemap.xml.liquid") == @["sitemap.xml"]
+    check url_path("sitemap.xml") == "/sitemap.xml"
+
+  test "mustache follows the same rule":
+    check (%* {}).routed("site.webmanifest.mustache") == @["site.webmanifest"]
+    check (%* {}).routed("about.mustache") == @["about.html"]
+
+  test "a slug ending in a known extension still builds html":
+    let ctx = %* {"posts": [{"slug": "leaving-node.js"}]}
+    check ctx.routed("{posts[slug]}.liquid") == @["leaving-node.js.html"]
+    check url_path("leaving-node.js.html") == "/leaving-node.js"
+
+  test "a file no engine claims takes the default rule":
+    check output_namer("styles.css.scss") == default_output_name
+    check (%* {}).routed("logo.jpg") == @["logo.html"]
+    check (%* {}).routed("assets/style.css.map") == @["assets/style.css.html"]
 
 
 # ============================================================================

@@ -43,6 +43,8 @@ proc run*(step: Step, state: State) =
       raise newException(IOError, "Script not found: " & path)
     paths.add path
 
+  # Only HTML is tokenized: a template's engine may name its output
+  # `sitemap.xml` or `site.css`, and those pass through untouched.
   let page_glob = step.glob("**/*.html")
   var pages = initOrderedSet[string]()
   for output in state.produced_outputs:

@@ -7,6 +7,7 @@ import ../render_state
 import ../context_store
 import ./file_list
 import ./file_router
+import ../../plugins/registry
 
 proc calculate_render_state*( cfg: Config, steps: seq[Step], store: ContextStore, source_files: seq[string] ): RenderState =
   let
@@ -22,7 +23,8 @@ proc calculate_render_state*( cfg: Config, steps: seq[Step], store: ContextStore
     # so far on every file, which is quadratic in the number of pages.
     result.add(
       store.calculate_render_state_items_for( file,
-        legacy_paths = cfg.legacyPaths, root_cache = root_cache )
+        legacy_paths = cfg.legacyPaths, root_cache = root_cache,
+        output_name = output_namer( file ) )
     )
 
   warn "[CALCULATE_RENDER_STATE]", $result.map( ( x ) => x.output_path )

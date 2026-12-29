@@ -24,6 +24,16 @@ proc hasEngine*(name: string): bool =
   let key = if name.startsWith("@"): name[1..^1] else: name
   key in engines
 
+proc output_namer*(file: string): OutputNamer =
+  ## The naming rule of the engine registered for the file's extension, or
+  ## `default_output_name` when none is.
+  for plugin in engines.values:
+    for extension in plugin.extensions:
+      if file.toLowerAscii.endsWith(extension.toLowerAscii):
+        return if plugin.output_name.isNil: default_output_name
+               else: plugin.output_name
+  default_output_name
+
 proc registeredEngines*(): seq[string] =
   result = @[]
   for name in engines.keys:
