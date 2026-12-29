@@ -6,6 +6,7 @@ import std/[algorithm, importutils, os, random, sequtils, sets, strutils, tables
 
 import accelerate
 import accelerate/state as state_module
+import arena_context_store
 
 privateAccess(Site)
 
@@ -291,6 +292,123 @@ suite "Loading only changed content":
     content("posts.yaml", posts("newer"))
     one.build(["content/posts.yaml"])
     check one.rendered == @["b.html"]
+
+  # A static page's item is the content at its path, or the whole context. The
+  # templates below read `item.site.name`, which is the site's name in the whole
+  # context and the page's own in its content: a read that is found either way,
+  # so only the page's lookup of its path can make it stale when that flips.
+  test "a static page follows the content at its own path":
+    write(root / "src/guide.liquid", "{{ item.site.name }}")
+    write(root / "src/help/terms.mustache", "{{item.site.name}}")
+    var site = open()
+    check not site.build().failed
+    check page("guide.html") == "first" and page("help/terms.html") == "first"
+    for reopen in [false, true]:
+      if reopen: site = open()
+      # Its own content appears.
+      content("guide.yaml", "site: {name: own" & $reopen & "}\n")
+      content("help/terms.yaml", "site: {name: terms" & $reopen & "}\n")
+      site.build(["content/guide.yaml", "content/help/terms.yaml"])
+      check page("guide.html") == "own" & $reopen
+      check page("help/terms.html") == "terms" & $reopen
+      check_like_full()
+      # It changes.
+      content("guide.yaml", "site: {name: changed" & $reopen & "}\n")
+      check site.build(["content/guide.yaml"]) == 1
+      check site.rendered == @["guide.html"]
+      check page("guide.html") == "changed" & $reopen
+      check_like_full()
+      # Other content changes, and the page has nothing of it. Nor is what
+      # stood for the page's missing content written again.
+      proc entry(): string =
+        let ctx = site.state.context
+        ctx.arena.getStr(ctx.arena.objGet(ctx.partials, "@content:guide"))
+      let before = entry()
+      for i in 1 .. 2:
+        content("other.yaml", "name: other" & $reopen & $i & "\n")
+        site.build(["content/other.yaml"])
+        check "guide.html" notin site.rendered
+        check "help/terms.html" notin site.rendered
+        check entry() == before
+      check_like_full()
+      # It goes away.
+      removeFile(root / "content/guide.yaml")
+      removeFile(root / "content/help/terms.yaml")
+      site.build([], ["content/guide.yaml", "content/help/terms.yaml"])
+      check page("guide.html") == "first" and page("help/terms.html") == "first"
+      check_like_full()
+
+  test "a dotted, dashed or doubled name reads the key its content file loads at":
+    write(root / "src/version-1.2.liquid", "{{ item.site.name }}")
+    write(root / "src/legal/return-policy.html.liquid", "{{ item.site.name }}")
+    content("version-1.2.yaml", "site: {name: dotted}\n")
+    content("legal/return-policy.yaml", "site: {name: doubled}\n")
+    check not open().build().failed
+    check page("version-1.2.html") == "dotted"
+    check page("legal/return-policy.html") == "doubled"
+
+  test "a list at a static page's path is not its content":
+    write(root / "src/guide.liquid", "{{ item.site.name }}")
+    let site = open()
+    check not site.build().failed
+    content("guide.yaml", "- site: {name: listed}\n")
+    site.build(["content/guide.yaml"])
+    check page("guide.html") == "first"
+    check_like_full()
+    content("guide.yaml", "site: {name: mapped}\n")
+    site.build(["content/guide.yaml"])
+    check page("guide.html") == "mapped"
+    check_like_full()
+
+  # Looping over items reads nothing of the directory itself, so only the
+  # page's own listing of the entries can make it stale when one comes or goes.
+  test "an index page follows the entries of its directory":
+    write(root / "src/posts/index.liquid", "{% for p in items %}{{ p.title }},{% endfor %}")
+    write(root / "src/brands/index.mustache", "{{#items}}{{title}},{{/items}}")
+    write(root / "src/tools/index.liquid", "{% for t in items %}{{ t.title }},{% endfor %}")
+    for name in ["posts/b.yaml", "posts/d.yaml", "brands/b.yaml"]:
+      content(name, "title: " & name[^6] & "\n")
+      setLastModificationTime(root / "content" / name, getTime() - 10.seconds)
+    var site = open()
+    check not site.build().failed
+    check page("posts/index.html") == "b,d,"
+    check page("brands/index.html") == "b,"
+    for reopen in [false, true]:
+      if reopen: site = open()
+      let mark = if reopen: "R" else: "S"
+      # An entry is added, which sorts in between.
+      content("posts/c" & mark & ".yaml", "title: c" & mark & "\n")
+      content("brands/a" & mark & ".yaml", "title: a" & mark & "\n")
+      site.build(["content/posts/c" & mark & ".yaml", "content/brands/a" & mark & ".yaml"])
+      check page("brands/index.html").startsWith("a" & mark & ",")
+      check_like_full()
+      # One changes.
+      content("posts/b.yaml", "title: b" & mark & "\n")
+      check site.build(["content/posts/b.yaml"]) == 1
+      check site.rendered == @["posts/index.html"]
+      check page("posts/index.html").startsWith("b" & mark & ",")
+      check_like_full()
+      # Its own content is not an entry.
+      content("posts/index.yaml", "title: all\n")
+      site.build(["content/posts/index.yaml"])
+      check "all" notin page("posts/index.html")
+      check_like_full()
+      removeFile(root / "content/posts/index.yaml")
+      site.build([], ["content/posts/index.yaml"])
+      check_like_full()
+      # One is removed.
+      removeFile(root / "content/posts/c" & mark & ".yaml")
+      removeFile(root / "content/brands/a" & mark & ".yaml")
+      site.build([], ["content/posts/c" & mark & ".yaml", "content/brands/a" & mark & ".yaml"])
+      check page("brands/index.html") == "b,"
+      check "c" & mark notin page("posts/index.html")
+      check_like_full()
+    # A directory that had no content at all.
+    check page("tools/index.html") == ""
+    content("tools/saw.yaml", "title: saw\n")
+    site.build(["content/tools/saw.yaml"])
+    check page("tools/index.html") == "saw,"
+    check_like_full()
 
   test "a partial change renders the pages that use it, also nested or by a variable":
     write(root / "src/partials/head.html", "<h>{{ site.name }}</h>{% include 'partials/inner.html' %}")

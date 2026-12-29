@@ -16,7 +16,11 @@
 ##                          engines whose "@step" consumer is
 ##                          stale (an engine that still reads the whole
 ##                          context cannot be narrowed)
-##   route-set diff         pages that did not exist in the previous
+##   content paths          static pages that found no mapping at their
+##                          path, or an index none at its directory, and
+##                          now have one (`change_content_paths`); a page
+##                          that found one reads the path like any value
+##   route-set diff        pages that did not exist in the previous
 ##                          build; pages that ceased to exist have their
 ##                          output unlinked
 ##
@@ -113,6 +117,10 @@ proc compute_stale*(state: State) =
   for path in state.changed_sources & state.removed_sources:
     keys.add(state.config.partial_keys(path))
   stale.incl(state.context.change_partials(keys))
+
+  # Static pages that found no content at their path, or an index none in its
+  # directory, where there is some now.
+  stale.incl(state.context.change_content_paths())
 
   state.add_stale(stale)
 

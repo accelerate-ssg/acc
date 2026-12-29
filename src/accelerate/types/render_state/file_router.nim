@@ -23,6 +23,7 @@ import ../render_state
 import ../context_store
 import ./path_template
 import ./node_to_string
+import ./content_lookup
 import ../../output_name
 
 type
@@ -270,8 +271,9 @@ proc materialize_all(arena: Arena, nodes: seq[NodeId]): JsonNode =
 
 type RootItemCache* = ref object
   ## Memoizes the root-scope compatibility copy across one render-state
-  ## calculation. Every STATIC template's item is the enclosing scope —
-  ## the whole context (spec C26) — and materializing that per file made
+  ## calculation. A static template with no content of its own at its path
+  ## takes the whole context as item (spec C26b), and materializing that per
+  ## file made
   ## render-state calculation allocate context-size × static-file-count:
   ## an asset-heavy 450-template site churned 23GB, and a 1900-template
   ## multilingual one was OOM-killed. The copy is read-only for engines,
@@ -319,23 +321,40 @@ proc calculate_render_state_items_for*(
         let joined = join_path(path_so_far, segment.prefix)
 
         if is_last:
+          var
+            item_nodes = frame.scope
+            items_nodes = frame.elements
+            lookup: ContentLookup
+          if frame.scope == @[store.root] and frame.elements.len == 0:
+            # Outside any dynamic directory, so every segment so far is a
+            # directory, which is a key: the template's own content is at
+            # its path. Without any there, the whole context, as before.
+            let directories =
+              if path_so_far.len > 0: path_so_far.split('/') else: @[]
+            # Untracked: the engine looks again for the page, which is the
+            # consumer that depends on the answer, and a miss here would make
+            # the router depend on every key of the root.
+            lookup = content_lookup(directories, segment.prefix)
+            store.untracked:
+              let own = store.arena.content_item(store.root, lookup)
+              if own != InvalidNodeId: item_nodes = @[own]
+              items_nodes = store.arena.content_items(store.root, lookup)
+
           # The materialized item/items are compatibility copies for
           # engines that still take JsonNode — not a dependency of the
           # routing itself, so they are built unattributed. The nodes
           # carry the real identity.
           var item_json, items_json: JsonNode
-          let cacheable = root_cache != nil and
-            frame.scope == @[store.root] and frame.elements.len == 0
+          let cacheable = root_cache != nil and item_nodes == @[store.root]
           store.untracked:
             if cacheable:
               if not root_cache.filled:
-                root_cache.json = materialize(store.arena, frame.scope)
+                root_cache.json = materialize(store.arena, item_nodes)
                 root_cache.filled = true
               item_json = root_cache.json
-              items_json = newJArray()
             else:
-              item_json = materialize(store.arena, frame.scope)
-              items_json = materialize_all(store.arena, frame.elements)
+              item_json = materialize(store.arena, item_nodes)
+            items_json = materialize_all(store.arena, items_nodes)
           result.add(init_render_state_item(
             source_path = source_path,
             output_path = joined,
@@ -344,8 +363,9 @@ proc calculate_render_state_items_for*(
             items = items_json,
             key = frame.key,
             parent = frame.bound_parent,
-            item_nodes = frame.scope,
-            items_nodes = frame.elements
+            item_nodes = item_nodes,
+            items_nodes = items_nodes,
+            content = lookup
           ))
         else:
           next.add((joined, frame))

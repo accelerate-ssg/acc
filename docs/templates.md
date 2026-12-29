@@ -30,14 +30,28 @@ What `item` and `items` hold depends on the template:
 
 | Template | `item` | `items` |
 |---|---|---|
-| Static, like `about.liquid` | the whole build context | empty |
+| Static, like `about.liquid` | the content at its path, `about`, when that is a mapping; the whole build context otherwise | empty |
+| Static index below the root, like `posts/index.liquid` | the same, `posts.index` | the mappings in `posts`, but `index`, by key |
 | One page per entry, like `{posts[slug]}.liquid` | the entry | the entry, alone |
 | A page several entries share, like `{products[brand]}.liquid` | empty | the entries |
 | Static inside a dynamic directory, like `{brands[slug]}/index.liquid` | the directory's entry, or the list of them if it has several | the entries |
 
-So a static page reads its content by name, `{{ about.title }}`. On a static
-page `{{ item.title }}` renders empty, because `item` is the whole context
-there: the same value is `{{ item.about.title }}`.
+So `src/about.liquid` reads `content/about.yaml` as `{{ item.title }}`, and
+`src/products/return-policy.liquid` reads
+`content/products/return-policy.yaml` the same way. Each directory is a key,
+and so is the output's name without its extension. The rest of the context
+is still there by name, `{{ site.name }}`. Where there is no mapping at the
+page's path, `item` is the whole context, so `{{ item.title }}` renders empty
+and the page reads its content by name, `{{ about.title }}`. An index page
+lists its directory's entries:
+
+```liquid
+{% for product in items %}
+  <a href="/products/{{ product.slug }}">{{ product.name }}</a>
+{% endfor %}
+```
+
+[Routing](routing.md#a-static-templates-own-content) has the whole rule.
 
 On pages that several entries can share, read `items`. `item` there is set
 only when one entry produced the page, so a template written against it
