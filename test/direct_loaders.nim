@@ -5,7 +5,7 @@
 ## directories in ACC_CONTENT_DIRS (separated by ':') is compared, without
 ## being copied anywhere.
 
-import std/[json, math, os, sequtils, sets, strutils, unittest]
+import std/[json, math, os, sequtils, sets, strutils, tables, unittest]
 import yaml/[native, parser]
 import arena_context_store
 import accelerate/action/internal_functions/yaml_loader
@@ -101,10 +101,45 @@ proc new_path(path, data: string): Outcome =
   except CatchableError as e:
     result.error = $e.name
 
-proc compare(path, data: string): string =
+# ─── Frozen results of the JsonNode path ────────────────────────────────
+#
+# What the JsonNode path gave, written once to direct_loaders.frozen.txt, one
+# JSON object per line: `key`, the case, and `value`, what it gave. With
+# ACC_FREEZE set, the test writes the file instead of reading it.
+
+const frozen_file = currentSourcePath().parentDir / "direct_loaders.frozen.txt"
+let freezing = existsEnv("ACC_FREEZE")
+var
+  frozen: Table[string, string]
+  frozen_out: File
+if freezing:
+  frozen_out = open(frozen_file, fmWrite)
+else:
+  for line in lines(frozen_file):
+    let entry = parseJson(line)
+    frozen[entry["key"].getStr] = entry["value"].getStr
+
+proc matches_frozen(key, value: string): bool =
+  ## Whether `value` is what was frozen for `key`. While freezing, records it.
+  if freezing:
+    doAssert key notin frozen, "a key twice: " & key
+    frozen[key] = value
+    frozen_out.writeLine($(%*{"key": key, "value": value}))
+    frozen_out.flushFile()
+    return true
+  key in frozen and frozen[key] == value
+
+proc outcome_text(o: Outcome): string =
+  ## The tree as JSON text, which tells -0.0 from 0.0 and 1 from 1.0, or the
+  ## exception's type.
+  if o.error != "": "error " & o.error else: "tree " & $o.arena.toJson(o.root)
+
+proc compare(key, path, data: string): string =
   ## Empty when the two agree, otherwise what differs.
   let old = old_path(path, data)
   let new = new_path(path, data)
+  if key != "" and not matches_frozen(key, if old.error == "nil": "nil" else: old.outcome_text):
+    return "not what was frozen for " & key
   if old.error == "nil":
     # The old path cannot go on with this; the new one rejects it.
     if new.error != "YamlConstructionError":
@@ -204,24 +239,24 @@ proc corpus_dirs(): seq[string] =
 
 suite "Direct loaders give the tree of the JsonNode path":
   test "YAML inputs":
-    for data in yaml_cases:
+    for i, data in yaml_cases:
       checkpoint "YAML: " & data.escape
-      check compare("x.yaml", data) == ""
+      check compare("yaml " & $i, "x.yaml", data) == ""
 
   test "JSON inputs":
-    for data in json_cases:
+    for i, data in json_cases:
       checkpoint "JSON: " & data.escape
-      check compare("x.json", data) == ""
+      check compare("json " & $i, "x.json", data) == ""
 
   test "JSON inputs read as YAML, as a .yaml file holding JSON is":
-    for data in json_cases:
+    for i, data in json_cases:
       checkpoint "YAML: " & data.escape
-      check compare("x.yaml", data) == ""
+      check compare("json as yaml " & $i, "x.yaml", data) == ""
 
   test "nesting deep enough to reach std/json's depth limit":
     for depth in [999, 1000, 1001, 1002]:
-      check compare("x.json", "[".repeat(depth) & "]".repeat(depth)) == ""
-      check compare("x.yaml", "[".repeat(200) & "]".repeat(200)) == ""
+      check compare("depth json " & $depth, "x.json", "[".repeat(depth) & "]".repeat(depth)) == ""
+      check compare("depth yaml " & $depth, "x.yaml", "[".repeat(200) & "]".repeat(200)) == ""
 
   test "the old path's exceptions for what it rejects":
     expect YamlConstructionError: discard loadContent("x.yaml", "a: !!int abc\n")
@@ -240,7 +275,7 @@ suite "Direct loaders give the tree of the JsonNode path":
         if "/node_modules/" in path or "/.git/" in path: continue
         inc files
         checkpoint path
-        check compare(path, readFile(path)) == ""
+        check compare("", path, readFile(path)) == ""
     if corpus_dirs().len > 0:
       check files > 0
       echo "  compared ", files, " files"
@@ -257,6 +292,7 @@ import accelerate/config
 import accelerate/portable_path
 import accelerate/types/context_store
 import accelerate/action/internal_functions/key_stack
+import ./content_fixture
 
 type Pair = object
   dir: string
@@ -346,6 +382,109 @@ proc differences(p: Pair): seq[string] =
          b.invalidatedBy(p.state.context.consumer(label)):
         result.add("stale for " & label)
 
+proc fnv(text: string): string =
+  ## FNV-1a, 64 bits: a digest that does not depend on Nim's own hash.
+  var h = 0xcbf29ce484222325'u64
+  for c in text:
+    h = (h xor uint64(ord(c))) * 0x100000001b3'u64
+  h.toHex.toLowerAscii
+
+proc local(label, dir: string): string =
+  ## A label without the temporary directory, which differs between machines.
+  label.replace(dir & "/", "")
+
+proc paths(ctx: ContextStore): Table[NodeId, string] =
+  ## Every node reachable from the root, or from the detached objects, by its
+  ## path as JSON text. Read from the buffers, so nothing is recorded.
+  let a = ctx.arena
+  proc walk(t: var Table[NodeId, string], id: NodeId, path: JsonNode) =
+    if id in t: return
+    t[id] = $path
+    let n = a.nodes[uint32(id)]
+    case n.kind
+    of nkObject:
+      for i in 0'u32 ..< n.entryCount:
+        let e = a.entries[n.entryOffset + i]
+        var p = path.copy
+        p.add(%a.readString(e.keyOffset, e.keyLen))
+        t.walk(e.valueNode, p)
+    of nkArray:
+      for i in 0'u32 ..< n.childLen:
+        var p = path.copy
+        p.add(%int(i))
+        t.walk(a.children[n.childOffset + i], p)
+    else: discard
+  result.walk(ctx.root, newJArray())
+  result.walk(ctx.files, %["@files"])
+  result.walk(ctx.partials, %["@partials"])
+
+proc edge_name(a: Arena, id: NodeId, edge: uint32): string =
+  ## The key or index an edge stands for, as the node has it now.
+  if edge == NoEdge: return ""
+  let n = a.nodes[uint32(id)]
+  case n.kind
+  of nkObject:
+    if edge < n.entryCount:
+      let e = a.entries[n.entryOffset + edge]
+      return "." & a.readString(e.keyOffset, e.keyLen)
+  of nkArray: return "[" & $edge & "]"
+  else: discard
+  "#" & $edge
+
+proc records_text(ctx: ContextStore, dir: string, writes: bool): string =
+  ## The reads or the writes, in order, by consumer and node path. A node no
+  ## longer reachable is `<detached>`.
+  let a = ctx.arena
+  let at = ctx.paths
+  for r in a.accesses:
+    if (r.kind == akWrite) != writes: continue
+    result.add(ctx.consumer_label(r.consumerId).local(dir) & " " &
+               at.getOrDefault(r.nodeId, "<detached>") & a.edge_name(r.nodeId, r.edge) & "\n")
+
+proc origins_text(ctx: ContextStore, dir: string): string =
+  ## For each reachable node with an origin, in path order: the chain of the
+  ## files and steps it came from, the latest first.
+  let a = ctx.arena
+  var lines: seq[string]
+  for id, path in ctx.paths:
+    let chain = a.originHistory(id)
+    if chain.len == 0: continue
+    var sources: seq[string]
+    for o in chain:
+      let origin = a.getOrigin(o)
+      sources.add($origin.format & " " & a.getSourcePath(origin.sourceId).local(dir))
+    lines.add(path & " <- " & sources.join(" <- "))
+  lines.sort()
+  lines.join("\n")
+
+proc short(text: string): string =
+  ## The text itself, or a digest of it when it is too long to read.
+  if text.len <= 300: text else: "fnv " & fnv(text)
+
+proc state_text(ctx: ContextStore, dir: string): JsonNode =
+  ## What a build can see of the context, other than reads: the tree, the
+  ## consumers, the writes by path, what each loader invalidates, and where
+  ## each node came from. Nothing of how the arena lays it out.
+  var stale = newJObject()
+  for label in ctx.consumer_names:
+    if label.startsWith("@load "):
+      var labels: seq[string]
+      for id in ctx.arena.invalidatedBy(ctx.consumer(label)):
+        labels.add(ctx.consumer_label(id).local(dir))
+      stale[label.local(dir)] = %short($labels.sorted)
+  var consumers: seq[string]
+  for label in ctx.consumer_names: consumers.add(label.local(dir))
+  %*{"tree": short($ctx.toJson), "consumers": short($consumers),
+     "writes": short(ctx.records_text(dir, writes = true)),
+     "stale": stale, "origins": short(ctx.origins_text(dir))}
+
+proc frozen_state(p: Pair, old: ContextStore): string =
+  ## What the JsonNode path left, and the reads the loader made, which are
+  ## fewer than the old path's. Readable where short, digests where not.
+  var j = old.state_text(p.dir)
+  j["reads"] = %short(p.state.context.records_text(p.dir, writes = false))
+  $j
+
 proc check_sequence(name: string, files: openArray[(string, seq[string])]) =
   ## Load each file's versions in turn, all files at each step, with a page
   ## reading everything in between, and compare after every step.
@@ -361,6 +500,7 @@ proc check_sequence(name: string, files: openArray[(string, seq[string])]) =
     checkpoint name & ", step " & $i
     check p.differences.len == 0
     if p.differences.len > 0: echo "    ", p.differences
+    check matches_frozen(name & ", step " & $i, p.frozen_state(p.old))
     p.read_all("@page step " & $i)
 
 var r = initRand(20261221)
@@ -564,6 +704,7 @@ suite "Loading a file is all or nothing, and an unchanged one changes nothing":
     for i in 1 .. 3:
       p.load()
       check p.differences.len == 0
+      check matches_frozen("nan, load " & $i, p.frozen_state(p.old))
       check p.state.context.arena.nodeCount == nodes
       check p.state.context.arena.strings == strings
       check p.state.context.arena.writeSet(
@@ -615,7 +756,7 @@ proc play(s: Scenario, old: bool): ContextStore =
     # As parse does: the file's origin on what it creates.
     let origin = ctx.arena.registerOrigin(sfYaml, key.join("/"))
     ctx.arena.pushOrigin(origin)
-    ctx.mergePath(key, value)
+    if old: ctx.mergePath(key, value) else: ctx.load(key, value)
     ctx.arena.popOrigin()
     ctx.untrack()
   discard ctx.track("@page everything")
@@ -635,7 +776,7 @@ proc play(s: Scenario, old: bool): ContextStore =
     # As parse does: the file's origin on what it creates.
     let origin = ctx.arena.registerOrigin(sfYaml, key.join("/"))
     ctx.arena.pushOrigin(origin)
-    ctx.mergePath(key, value)
+    if old: ctx.mergePath(key, value) else: ctx.load(key, value)
     ctx.arena.popOrigin()
     ctx.untrack()
     if ctx.is_aside(key): ctx.arena.clearTracking(loader)
@@ -652,7 +793,7 @@ proc play(s: Scenario, old: bool): ContextStore =
   ctx.untrack()
   ctx
 
-proc next_build(ctx: ContextStore, s: Scenario): HashSet[string] =
+proc next_build(ctx: ContextStore, s: Scenario, old: bool): HashSet[string] =
   ## The pages that a build after it renders, when it loads `second` changed
   ## once more.
   discard ctx.track("@page after")
@@ -662,20 +803,33 @@ proc next_build(ctx: ContextStore, s: Scenario): HashSet[string] =
   for (key, value) in s.second:
     writers.incl(ctx.track("@load " & key.join("/")))
     # A script can have made what holds the key a list, which raises in both.
-    try: ctx.mergePath(key, if value.kind == JObject: %*{"changed": 1} else: %*[1])
+    let changed = if value.kind == JObject: %*{"changed": 1} else: %*[1]
+    try:
+      if old: ctx.mergePath(key, changed) else: ctx.load(key, changed)
     except ValueError: discard
     ctx.untrack()
   for id in ctx.arena.invalidatedBy(writers):
     if ctx.consumer_label(id).startsWith("@page "): result.incl(ctx.consumer_label(id))
 
-proc compare_put_back(s: Scenario): seq[string] =
+proc labels(ctx: ContextStore, ids: HashSet[uint32]): seq[string] =
+  for id in ids: result.add(ctx.consumer_label(id))
+  result.sort()
+
+proc compare_put_back(key: string, s: Scenario): seq[string] =
   let a = s.play(old = true)
   let b = s.play(old = false)
   if $a.toJson != $b.toJson: result.add("toJson: " & $a.toJson & " / " & $b.toJson)
   if a.arena.invalidatedBy(a.consumer("@context")) != b.arena.invalidatedBy(b.consumer("@context")):
     result.add("stale pages")
   if b.arena.nodeCount > a.arena.nodeCount: result.add("more nodes")
-  if a.next_build(s) != b.next_build(s): result.add("pages of the next build")
+  let old_context = $a.toJson
+  let old_stale = a.labels(a.arena.invalidatedBy(a.consumer("@context")))
+  let old_nodes = a.arena.nodeCount
+  let old_next = a.next_build(s, old = true)
+  if old_next != b.next_build(s, old = false): result.add("pages of the next build")
+  if not matches_frozen(key, $(%*{"context": short(old_context), "stale": old_stale,
+                                   "nodes": old_nodes, "next": toSeq(old_next).sorted})):
+    result.add("not what was frozen")
 
 suite "Putting back what was set aside, beside the JsonNode path":
   test "by hand":
@@ -685,6 +839,7 @@ suite "Putting back what was set aside, beside the JsonNode path":
     let base = @[(@["posts"], posts), (@["site"], site), (@["shop"], %*{"name": "s"}),
                  (@["shop", "list"], list)]
     let reads = @[@["posts"], @["site", "name"], @["site", "nav"], @["shop", "list", "items"]]
+    var case_number = 0
     for second in [
         @[(@["posts"], posts)],
         @[(@["posts"], %*[{"slug": "a", "title": "Renamed"}, {"slug": "b", "title": "Two"}])],
@@ -699,7 +854,9 @@ suite "Putting back what was set aside, beside the JsonNode path":
       for script in [nil, %*{"shop": {"name": "s", "list": {"title": "by script"}}},
                      %*{"posts": [{"slug": "z"}]}, %*{"fresh": 1}]:
         checkpoint $second & " " & (if script.isNil: "no script" else: $script)
-        check compare_put_back(Scenario(first: base, second: second, script: script,
+        inc case_number
+        check compare_put_back("put back " & $case_number,
+                               Scenario(first: base, second: second, script: script,
                                         reads: reads)).len == 0
 
   test "at random":
@@ -723,6 +880,6 @@ suite "Putting back what was set aside, beside the JsonNode path":
         if r.rand(1) == 0: path.add(["x", "y", "b", "a"][r.rand(3)])
         s.reads.add(path)
       checkpoint $round
-      let found = compare_put_back(s)
+      let found = compare_put_back("put back at random " & $round, s)
       check found.len == 0
       if found.len > 0: echo "    ", found

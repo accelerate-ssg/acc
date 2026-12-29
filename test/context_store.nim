@@ -10,6 +10,7 @@ import std/[unittest, json, strutils, sets, os, times, options]
 import re
 
 import accelerate/types/context_store
+import ./content_fixture
 import arena_context_store
 
 # --- Reference implementations (the pre-arena behavior) ---
@@ -93,116 +94,120 @@ proc runBoth(ops: openArray[Op]): tuple[reference: JsonNode, store: ContextStore
       result.store.setAccPath(op.keys, op.value)
     of opPlain:
       result.reference{op.keys} = op.value
-      result.store.setPlainPath(op.keys, op.value)
+      result.store.load(op.keys, op.value)
 
-proc checkSame(ops: openArray[Op]) =
-  let (reference, store) = runBoth(ops)
-  check store.toJson == reference
+template checkTree(ops: openArray[Op], expected: string) =
+  ## The tree the old implementations left, as JSON text, is the one the
+  ## store leaves.
+  block:
+    let (reference, store) = runBoth(ops)
+    check $reference == expected
+    check $store.toJson == expected
 
 # --- Write parity ---
 
 suite "ContextStore - Acc-path write parity":
   test "simple dotted paths":
-    checkSame([
+    checkTree([
       acc("site.name", %"Accodeing"),
       acc("site.domain", %"accodeing.com"),
       acc("counter", %42),
-    ])
+    ], """{"site":{"name":"Accodeing","domain":"accodeing.com"},"counter":42}""")
 
   test "overwrite and sibling":
-    checkSame([
+    checkTree([
       acc("a.b", %1),
       acc("a.b", %2),
       acc("a.c", %3),
       acc("a", %"flattened"),
-    ])
+    ], """{"a":"flattened"}""")
 
   test "leading dot yields an empty atom that is skipped":
-    checkSame([
+    checkTree([
       acc(".pages.home", %"content"),
       acc(".pages.about", %"other"),
-    ])
+    ], """{"pages":{"home":"content","about":"other"}}""")
 
   test "array index syntax on intermediate atoms":
-    checkSame([
+    checkTree([
       acc("posts[0].title", %"first"),
       acc("posts[0].body", %"hello"),
       acc("posts[1].title", %"second"),
-    ])
+    ], """{"posts":[{"title":"first","body":"hello"},{"title":"second"}]}""")
 
   test "array index past the end pads with nulls":
-    checkSame([
+    checkTree([
       acc("sparse[3].x", %1),
-    ])
+    ], """{"sparse":[null,null,null,{"x":1}]}""")
 
   test "array index as the last atom appends":
-    checkSame([
+    checkTree([
       acc("list[0]", %"a"),
       acc("list[1]", %"b"),
       acc("list[5]", %"padded"),
-    ])
+    ], """{"list":["a","b",null,null,null,"padded"]}""")
 
   test "bare brackets use the enclosing node's length as index":
     # The old implementation resolved `key[]` against the length of the
     # node ENCLOSING the array — a quirk, ported faithfully.
-    checkSame([
+    checkTree([
       acc("a", %1),
       acc("b", %2),
       accKeys(@["list[]"], %"appended"),
       accKeys(@["list[]"], %"again"),
-    ])
+    ], """{"a":1,"b":2,"list":[null,null,"appended","again"]}""")
 
   test "deep vivification":
-    checkSame([
+    checkTree([
       acc("a.b.c.d.e.f", %"deep"),
-    ])
+    ], """{"a":{"b":{"c":{"d":{"e":{"f":"deep"}}}}}}""")
 
   test "mixed arrays and objects":
-    checkSame([
+    checkTree([
       acc("blog.posts[0].tags[0]", %"nim"),
       acc("blog.posts[0].tags[1]", %"arena"),
       acc("blog.posts[1].tags[0]", %"other"),
       acc("blog.title", %"The Blog"),
-    ])
+    ], """{"blog":{"posts":[{"tags":["nim","arena"]},{"tags":["other"]}],"title":"The Blog"}}""")
 
   test "structured values pass through unchanged":
-    checkSame([
+    checkTree([
       acc("config", %*{"nested": {"deep": [1, 2, {"k": "v"}]}, "flag": true}),
       acc("config.extra", %"added below a loaded subtree"),
-    ])
+    ], """{"config":{"nested":{"deep":[1,2,{"k":"v"}]},"flag":true,"extra":"added below a loaded subtree"}}""")
 
 suite "ContextStore - Plain-path write parity":
   test "single atom, as a content file at the top level":
-    checkSame([
+    checkTree([
       plain(@["index"], %*{"title": "Home"}),
-    ])
+    ], """{"index":{"title":"Home"}}""")
 
   test "atoms with dots inside stay single keys":
     # content/front_matter.md.yaml loads under the literal key
     # "front_matter.md" — the plain path must NOT split it.
-    checkSame([
+    checkTree([
       plain(@["front_matter.md"], %*{"body": "text"}),
-    ])
+    ], """{"front_matter.md":{"body":"text"}}""")
 
   test "nested atoms vivify objects":
-    checkSame([
+    checkTree([
       plain(@["pages", "sub", "leaf"], %*{"a": 1}),
       plain(@["pages", "other"], %2),
-    ])
+    ], """{"pages":{"sub":{"leaf":{"a":1}},"other":2}}""")
 
   test "plain write does not interpret bracket syntax":
-    checkSame([
+    checkTree([
       plain(@["weird[0]"], %"literal key"),
-    ])
+    ], """{"weird[0]":"literal key"}""")
 
   test "interleaved plain and acc writes":
-    checkSame([
+    checkTree([
       plain(@["site"], %*{"name": "x"}),
       acc("site.tagline", %"welcome"),
       plain(@["site", "name"], %"y"),
       acc("posts[0].title", %"t"),
       plain(@["posts"], %"clobbered"),
-    ])
+    ], """{"site":{"name":"y","tagline":"welcome"},"posts":"clobbered"}""")
 
 # --- Read parity ---
 
@@ -215,31 +220,33 @@ suite "ContextStore - Read parity":
       acc("num", %7),
     ])
 
-  proc checkRead(keys: seq[string]) =
-    let (reference, store) = populated()
-    check store.getPath(keys) == refGet(reference, keys)
+  template checkRead(keys: seq[string], expected: string) =
+    block:
+      let (reference, store) = populated()
+      check $refGet(reference, keys) == expected
+      check $store.getPath(keys) == expected
 
   test "hit on a scalar":
-    checkRead(@["site", "name"])
+    checkRead(@["site", "name"], """"Accodeing"""")
 
   test "hit on a subtree materializes it":
-    checkRead(@["site"])
+    checkRead(@["site"], """{"name":"Accodeing","empty":null}""")
 
   test "miss yields null":
-    checkRead(@["site", "missing"])
-    checkRead(@["nowhere", "at", "all"])
+    checkRead(@["site", "missing"], """null""")
+    checkRead(@["nowhere", "at", "all"], """null""")
 
   test "descending through a scalar yields null":
-    checkRead(@["num", "deeper"])
+    checkRead(@["num", "deeper"], """null""")
 
   test "stored null yields null":
-    checkRead(@["site", "empty"])
+    checkRead(@["site", "empty"], """null""")
 
   test "array syntax is not interpreted on reads":
-    checkRead(@["posts[0]", "title"])
+    checkRead(@["posts[0]", "title"], """null""")
 
   test "empty key is not skipped on reads":
-    checkRead(@["", "site"])
+    checkRead(@["", "site"], """null""")
 
   test "read returns a copy, not a view":
     let (_, store) = populated()
@@ -249,12 +256,11 @@ suite "ContextStore - Read parity":
 
 suite "ContextStore - toJson":
   test "whole-tree materialization matches the reference":
-    let (reference, store) = runBoth([
+    checkTree([
       acc("a.b", %1),
       acc("list[2]", %"x"),
       plain(@["k.with.dots"], %true),
-    ])
-    check store.toJson == reference
+    ], """{"a":{"b":1},"list":[null,null,"x"],"k.with.dots":true}""")
 
   test "empty store is an empty object":
     check newContextStore().toJson == newJObject()
@@ -330,70 +336,93 @@ suite "ContextStore - Script write-back":
     store.applyScriptChanges(%"scalar")
     check store.toJson == before
 
+# --- Loading content, the old way and the way a build does ---
+#
+# Every test from here on runs twice: with the JsonNode entry points the
+# store had (`setPlainPath`, `mergePath` with a JsonNode), and with content
+# loaded as a build loads it. Both have to pass the same assertions.
+
+var via_json = false
+
+proc put(store: ContextStore, keys: openArray[string], value: JsonNode) =
+  if via_json: store.setPlainPath(keys, value) else: store.load(keys, value)
+
+proc merge(store: ContextStore, keys: openArray[string], value: JsonNode) =
+  if via_json: store.mergePath(keys, value) else: store.load(keys, value)
+
+template both_paths(body: untyped) =
+  for json_path in [true, false]:
+    via_json = json_path
+    checkpoint(if json_path: "the JsonNode path" else: "the arena path")
+    body
+
 suite "ContextStore - Consumers":
   test "labels intern to stable ids":
-    let store = newContextStore()
-    let a = store.consumer("@load a.yaml")
-    let b = store.consumer("@load b.yaml")
-    check a != b
-    check store.consumer("@load a.yaml") == a
-    check store.consumer_label(a) == "@load a.yaml"
-    check store.consumer_label(999) == "<unknown consumer 999>"
+    both_paths:
+      let store = newContextStore()
+      let a = store.consumer("@load a.yaml")
+      let b = store.consumer("@load b.yaml")
+      check a != b
+      check store.consumer("@load a.yaml") == a
+      check store.consumer_label(a) == "@load a.yaml"
+      check store.consumer_label(999) == "<unknown consumer 999>"
 
   test "track attributes accesses and clears on rerun":
-    let store = newContextStore()
-    let writer = store.track("@load f.yaml")
-    store.setPlainPath(["f"], %*{"v": 1})
-    store.untrack()
-    check store.arena.writeSet(writer).len > 0
+    both_paths:
+      let store = newContextStore()
+      let writer = store.track("@load f.yaml")
+      store.put(["f"], %*{"v": 1})
+      store.untrack()
+      check store.arena.writeSet(writer).len > 0
 
-    # A reader consumer touches the loaded value.
-    let reader = store.track("@page f.html")
-    discard store.getPath(["f", "v"])
-    store.untrack()
+      # A reader consumer touches the loaded value.
+      let reader = store.track("@page f.html")
+      discard store.getPath(["f", "v"])
+      store.untrack()
 
-    # The reader is stale when the file's loader rewrites its nodes.
-    discard store.track("@load f.yaml")
-    store.setPlainPath(["f"], %*{"v": 2})
-    store.untrack()
-    let stale = store.arena.invalidatedBy(store.consumer("@load f.yaml"))
-    check reader in stale
+      # The reader is stale when the file's loader rewrites its nodes.
+      discard store.track("@load f.yaml")
+      store.put(["f"], %*{"v": 2})
+      store.untrack()
+      let stale = store.arena.invalidatedBy(store.consumer("@load f.yaml"))
+      check reader in stale
 
-    # Re-tracking replaced the loader's first-run records.
-    check store.arena.writeSet(writer).len > 0
+      # Re-tracking replaced the loader's first-run records.
+      check store.arena.writeSet(writer).len > 0
 
   test "unrelated readers stay valid":
-    let store = newContextStore()
-    discard store.track("@load a.yaml")
-    store.setPlainPath(["a"], %*{"v": 1})
-    store.untrack()
-    discard store.track("@load b.yaml")
-    store.setPlainPath(["b"], %*{"v": 1})
-    store.untrack()
+    both_paths:
+      let store = newContextStore()
+      discard store.track("@load a.yaml")
+      store.put(["a"], %*{"v": 1})
+      store.untrack()
+      discard store.track("@load b.yaml")
+      store.put(["b"], %*{"v": 1})
+      store.untrack()
 
-    let readerA = store.track("@page a.html")
-    discard store.getPath(["a", "v"])
-    store.untrack()
-    let readerB = store.track("@page b.html")
-    discard store.getPath(["b", "v"])
-    store.untrack()
+      let readerA = store.track("@page a.html")
+      discard store.getPath(["a", "v"])
+      store.untrack()
+      let readerB = store.track("@page b.html")
+      discard store.getPath(["b", "v"])
+      store.untrack()
 
-    discard store.track("@load a.yaml")
-    store.setPlainPath(["a"], %*{"v": 2})
-    store.untrack()
+      discard store.track("@load a.yaml")
+      store.put(["a"], %*{"v": 2})
+      store.untrack()
 
-    let stale = store.arena.invalidatedBy(store.consumer("@load a.yaml"))
-    check readerA in stale
-    check readerB notin stale
+      let stale = store.arena.invalidatedBy(store.consumer("@load a.yaml"))
+      check readerA in stale
+      check readerB notin stale
 
 suite "ContextStore - mergePath":
   proc seededPosts(): ContextStore =
     result = newContextStore()
-    result.mergePath(["posts"], %*[
+    result.merge(["posts"], %*[
       {"slug": "first", "title": "One"},
       {"slug": "second", "title": "Two"},
     ])
-    result.mergePath(["site"], %*{"name": "Test"})
+    result.merge(["site"], %*{"name": "Test"})
 
   proc writesUnder(store: ContextStore, label: string, body: proc()) : seq[NodeId] =
     discard store.track(label)
@@ -402,88 +431,96 @@ suite "ContextStore - mergePath":
     store.arena.writeSet(store.consumer(label))
 
   test "reloading identical content writes nothing":
-    let store = seededPosts()
-    let writes = store.writesUnder("@load posts") do ():
-      store.mergePath(["posts"], %*[
-        {"slug": "first", "title": "One"},
-        {"slug": "second", "title": "Two"},
-      ])
-    check writes.len == 0
+    both_paths:
+      let store = seededPosts()
+      let writes = store.writesUnder("@load posts") do ():
+        store.merge(["posts"], %*[
+          {"slug": "first", "title": "One"},
+          {"slug": "second", "title": "Two"},
+        ])
+      check writes.len == 0
 
   test "a changed value writes only its node, identities survive":
-    let store = seededPosts()
-    let posts = store.lookupPath(["posts"])
-    let firstPost = store.arena.arrGet(posts, 0)
-    let firstTitle = store.arena.objGet(firstPost, "title")
-    let secondPost = store.arena.arrGet(posts, 1)
+    both_paths:
+      let store = seededPosts()
+      let posts = store.lookupPath(["posts"])
+      let firstPost = store.arena.arrGet(posts, 0)
+      let firstTitle = store.arena.objGet(firstPost, "title")
+      let secondPost = store.arena.arrGet(posts, 1)
 
-    let writes = store.writesUnder("@load posts") do ():
-      store.mergePath(["posts"], %*[
-        {"slug": "first", "title": "Renamed"},
-        {"slug": "second", "title": "Two"},
-      ])
-    check writes == @[firstTitle]
-    check store.arena.getStr(firstTitle) == "Renamed"
-    # Nothing was rebound: every identity survives.
-    check store.lookupPath(["posts"]) == posts
-    check store.arena.arrGet(posts, 0) == firstPost
-    check store.arena.arrGet(posts, 1) == secondPost
+      let writes = store.writesUnder("@load posts") do ():
+        store.merge(["posts"], %*[
+          {"slug": "first", "title": "Renamed"},
+          {"slug": "second", "title": "Two"},
+        ])
+      check writes == @[firstTitle]
+      check store.arena.getStr(firstTitle) == "Renamed"
+      # Nothing was rebound: every identity survives.
+      check store.lookupPath(["posts"]) == posts
+      check store.arena.arrGet(posts, 0) == firstPost
+      check store.arena.arrGet(posts, 1) == secondPost
 
   test "an appended element pushes without touching siblings":
-    let store = seededPosts()
-    let posts = store.lookupPath(["posts"])
-    let firstPost = store.arena.arrGet(posts, 0)
-    let writes = store.writesUnder("@load posts") do ():
-      store.mergePath(["posts"], %*[
-        {"slug": "first", "title": "One"},
-        {"slug": "second", "title": "Two"},
-        {"slug": "third", "title": "Three"},
-      ])
-    check posts in writes          # the push is an edge write on the array
-    check firstPost notin writes
-    check store.arena.arrLen(posts) == 3
+    both_paths:
+      let store = seededPosts()
+      let posts = store.lookupPath(["posts"])
+      let firstPost = store.arena.arrGet(posts, 0)
+      let writes = store.writesUnder("@load posts") do ():
+        store.merge(["posts"], %*[
+          {"slug": "first", "title": "One"},
+          {"slug": "second", "title": "Two"},
+          {"slug": "third", "title": "Three"},
+        ])
+      check posts in writes          # the push is an edge write on the array
+      check firstPost notin writes
+      check store.arena.arrLen(posts) == 3
 
   test "an element that changed shape rebinds its slot only":
-    let store = seededPosts()
-    let posts = store.lookupPath(["posts"])
-    let secondPost = store.arena.arrGet(posts, 1)
-    store.mergePath(["posts"], %*[
-      {"slug": "first", "title": "One"},
-      {"slug": "second", "title": "Two", "draft": true},
-    ])
-    check store.lookupPath(["posts"]) == posts           # array survived
-    check store.arena.arrGet(posts, 1) != secondPost     # slot rebound
-    check store.getPath(["posts"]) == %*[
-      {"slug": "first", "title": "One"},
-      {"slug": "second", "title": "Two", "draft": true},
-    ]
+    both_paths:
+      let store = seededPosts()
+      let posts = store.lookupPath(["posts"])
+      let secondPost = store.arena.arrGet(posts, 1)
+      store.merge(["posts"], %*[
+        {"slug": "first", "title": "One"},
+        {"slug": "second", "title": "Two", "draft": true},
+      ])
+      check store.lookupPath(["posts"]) == posts           # array survived
+      check store.arena.arrGet(posts, 1) != secondPost     # slot rebound
+      check store.getPath(["posts"]) == %*[
+        {"slug": "first", "title": "One"},
+        {"slug": "second", "title": "Two", "draft": true},
+      ]
 
   test "a removed key rebinds the container":
-    let store = seededPosts()
-    let site = store.lookupPath(["site"])
-    store.mergePath(["site"], %*{"renamed": "Test"})
-    check store.lookupPath(["site"]) != site
-    check store.getPath(["site"]) == %*{"renamed": "Test"}
+    both_paths:
+      let store = seededPosts()
+      let site = store.lookupPath(["site"])
+      store.merge(["site"], %*{"renamed": "Test"})
+      check store.lookupPath(["site"]) != site
+      check store.getPath(["site"]) == %*{"renamed": "Test"}
 
   test "reordered keys rebind, so a fresh build is indistinguishable":
-    let store = newContextStore()
-    store.mergePath(["cfg"], %*{"a": 1, "b": 2})
-    store.mergePath(["cfg"], %*{"b": 2, "a": 1})
-    check store.getPath(["cfg"]) == %*{"b": 2, "a": 1}
-    var keys: seq[string] = @[]
-    for key, val in objPairs(store.arena, store.lookupPath(["cfg"])):
-      keys.add(key)
-    check keys == @["b", "a"]
+    both_paths:
+      let store = newContextStore()
+      store.merge(["cfg"], %*{"a": 1, "b": 2})
+      store.merge(["cfg"], %*{"b": 2, "a": 1})
+      check store.getPath(["cfg"]) == %*{"b": 2, "a": 1}
+      var keys: seq[string] = @[]
+      for key, val in objPairs(store.arena, store.lookupPath(["cfg"])):
+        keys.add(key)
+      check keys == @["b", "a"]
 
   test "a shrunk array rebinds":
-    let store = seededPosts()
-    store.mergePath(["posts"], %*[{"slug": "first", "title": "One"}])
-    check store.getPath(["posts"]) == %*[{"slug": "first", "title": "One"}]
+    both_paths:
+      let store = seededPosts()
+      store.merge(["posts"], %*[{"slug": "first", "title": "One"}])
+      check store.getPath(["posts"]) == %*[{"slug": "first", "title": "One"}]
 
   test "a fresh path simply binds":
-    let store = newContextStore()
-    store.mergePath(["brand", "new"], %*{"v": 1})
-    check store.getPath(["brand", "new", "v"]) == %1
+    both_paths:
+      let store = newContextStore()
+      store.merge(["brand", "new"], %*{"v": 1})
+      check store.getPath(["brand", "new", "v"]) == %1
 
 suite "ContextStore - Cache":
   let cache_file = getTempDir() / "acc_context_cache_test" / "context.cache"
@@ -493,145 +530,154 @@ suite "ContextStore - Cache":
     cache_file
 
   test "a saved context loads back intact":
-    let path = freshCachePath()
-    let store = newContextStore()
-    store.mergePath(["site"], %*{"name": "Cached"})
-    discard store.consumer("@page index.html")
-    let stamp = fromUnix(1_700_000_000)
-    store.saveCache(path, stamp)
+    both_paths:
+      let path = freshCachePath()
+      let store = newContextStore()
+      store.merge(["site"], %*{"name": "Cached"})
+      discard store.consumer("@page index.html")
+      let stamp = fromUnix(1_700_000_000)
+      store.saveCache(path, stamp)
 
-    let loaded = loadCache(path)
-    check loaded.isSome
-    check loaded.get.stamp == stamp
-    check loaded.get.store.getPath(["site", "name"]) == %"Cached"
-    # Consumer identities survive: same label, same id.
-    check loaded.get.store.consumer("@page index.html") ==
-      store.consumer("@page index.html")
-    check loaded.get.store.known_consumer("@page index.html")
+      let loaded = loadCache(path)
+      check loaded.isSome
+      check loaded.get.stamp == stamp
+      check loaded.get.store.getPath(["site", "name"]) == %"Cached"
+      # Consumer identities survive: same label, same id.
+      check loaded.get.store.consumer("@page index.html") ==
+        store.consumer("@page index.html")
+      check loaded.get.store.known_consumer("@page index.html")
 
   test "a cold process answers invalidation from the previous run":
-    let path = freshCachePath()
-    # Previous run: load content, render a page, save.
-    block previous_run:
-      let store = newContextStore()
+    both_paths:
+      let path = freshCachePath()
+      # Previous run: load content, render a page, save.
+      block previous_run:
+        let store = newContextStore()
+        discard store.track("@load posts.yaml")
+        store.merge(["posts"], %*[
+          {"slug": "first", "title": "One"},
+          {"slug": "second", "title": "Two"},
+        ])
+        store.untrack()
+        discard store.track("@page first.html")
+        let posts = store.lookupPath(["posts"])
+        discard store.arena.getStr(
+          store.arena.objGet(store.arena.arrGet(posts, 0), "title"))
+        store.untrack()
+        discard store.track("@page second.html")
+        discard store.arena.getStr(
+          store.arena.objGet(store.arena.arrGet(posts, 1), "title"))
+        store.untrack()
+        store.saveCache(path, getTime())
+
+      # Cold process: load the cache, reload the file with ONE change.
+      let store = loadCache(path).get.store
       discard store.track("@load posts.yaml")
-      store.mergePath(["posts"], %*[
-        {"slug": "first", "title": "One"},
+      store.merge(["posts"], %*[
+        {"slug": "first", "title": "Renamed"},
         {"slug": "second", "title": "Two"},
       ])
       store.untrack()
-      discard store.track("@page first.html")
-      let posts = store.lookupPath(["posts"])
-      discard store.arena.getStr(
-        store.arena.objGet(store.arena.arrGet(posts, 0), "title"))
-      store.untrack()
-      discard store.track("@page second.html")
-      discard store.arena.getStr(
-        store.arena.objGet(store.arena.arrGet(posts, 1), "title"))
-      store.untrack()
-      store.saveCache(path, getTime())
 
-    # Cold process: load the cache, reload the file with ONE change.
-    let store = loadCache(path).get.store
-    discard store.track("@load posts.yaml")
-    store.mergePath(["posts"], %*[
-      {"slug": "first", "title": "Renamed"},
-      {"slug": "second", "title": "Two"},
-    ])
-    store.untrack()
-
-    let stale = store.arena.invalidatedBy(store.consumer("@load posts.yaml"))
-    check store.consumer("@page first.html") in stale
-    check store.consumer("@page second.html") notin stale
+      let stale = store.arena.invalidatedBy(store.consumer("@load posts.yaml"))
+      check store.consumer("@page first.html") in stale
+      check store.consumer("@page second.html") notin stale
 
   test "a missing cache is none":
-    check loadCache(freshCachePath()).isNone
+    both_paths:
+      check loadCache(freshCachePath()).isNone
 
   test "a corrupt cache is ignored":
-    let path = freshCachePath()
-    createDir(path.parentDir)
-    writeFile(path, "not a cache at all")
-    check loadCache(path).isNone
+    both_paths:
+      let path = freshCachePath()
+      createDir(path.parentDir)
+      writeFile(path, "not a cache at all")
+      check loadCache(path).isNone
 
 suite "ContextStore - rebinds retire old subtrees":
   test "a direct-handle reader is stale after the container rebinds":
-    # Pages read their item through a NodeId handle the router handed
-    # them, not through edges from the root. When the array they live in
-    # is replaced wholesale (here: it shrank), their nodes are dead and
-    # they must invalidate — otherwise their records point at orphans and
-    # the next real change to the new nodes never reaches them.
-    let store = newContextStore()
-    store.mergePath(["posts"], %*[
-      {"slug": "first", "title": "One"},
-      {"slug": "second", "title": "Two"},
-    ])
-    let posts = store.lookupPath(["posts"])
-    let firstTitle = store.arena.objGet(store.arena.arrGet(posts, 0), "title")
+    both_paths:
+      # Pages read their item through a NodeId handle the router handed
+      # them, not through edges from the root. When the array they live in
+      # is replaced wholesale (here: it shrank), their nodes are dead and
+      # they must invalidate — otherwise their records point at orphans and
+      # the next real change to the new nodes never reaches them.
+      let store = newContextStore()
+      store.merge(["posts"], %*[
+        {"slug": "first", "title": "One"},
+        {"slug": "second", "title": "Two"},
+      ])
+      let posts = store.lookupPath(["posts"])
+      let firstTitle = store.arena.objGet(store.arena.arrGet(posts, 0), "title")
 
-    let page = store.track("@page first.html")
-    discard store.arena.getStr(firstTitle)   # handle read: no root edges
-    store.untrack()
+      let page = store.track("@page first.html")
+      discard store.arena.getStr(firstTitle)   # handle read: no root edges
+      store.untrack()
 
-    discard store.track("@load posts.yaml")
-    store.mergePath(["posts"], %*[{"slug": "first", "title": "One"}])  # shrank
-    store.untrack()
+      discard store.track("@load posts.yaml")
+      store.merge(["posts"], %*[{"slug": "first", "title": "One"}])  # shrank
+      store.untrack()
 
-    check page in store.arena.invalidatedBy(store.consumer("@load posts.yaml"))
+      check page in store.arena.invalidatedBy(store.consumer("@load posts.yaml"))
 
   test "a slot rebind retires only that element":
-    let store = newContextStore()
-    store.mergePath(["posts"], %*[{"a": 1}, {"b": 2}])
-    let posts = store.lookupPath(["posts"])
-    let first = store.arena.arrGet(posts, 0)
-    let second = store.arena.arrGet(posts, 1)
+    both_paths:
+      let store = newContextStore()
+      store.merge(["posts"], %*[{"a": 1}, {"b": 2}])
+      let posts = store.lookupPath(["posts"])
+      let first = store.arena.arrGet(posts, 0)
+      let second = store.arena.arrGet(posts, 1)
 
-    let readerFirst = store.track("@page first")
-    discard store.arena.objGet(first, "a")
-    store.untrack()
-    let readerSecond = store.track("@page second")
-    discard store.arena.objGet(second, "b")
-    store.untrack()
+      let readerFirst = store.track("@page first")
+      discard store.arena.objGet(first, "a")
+      store.untrack()
+      let readerSecond = store.track("@page second")
+      discard store.arena.objGet(second, "b")
+      store.untrack()
 
-    discard store.track("@load posts.yaml")
-    store.mergePath(["posts"], %*[{"a": 1}, {"b": 2, "c": 3}])  # second changed shape
-    store.untrack()
+      discard store.track("@load posts.yaml")
+      store.merge(["posts"], %*[{"a": 1}, {"b": 2, "c": 3}])  # second changed shape
+      store.untrack()
 
-    let stale = store.arena.invalidatedBy(store.consumer("@load posts.yaml"))
-    check readerSecond in stale
-    check readerFirst notin stale
+      let stale = store.arena.invalidatedBy(store.consumer("@load posts.yaml"))
+      check readerSecond in stale
+      check readerFirst notin stale
 
   test "unloading a file retires its subtree":
-    let store = newContextStore()
-    store.mergePath(["site"], %*{"name": "x"})
-    let name = store.arena.objGet(store.lookupPath(["site"]), "name")
-    let reader = store.track("@page index.html")
-    discard store.arena.getStr(name)
-    store.untrack()
+    both_paths:
+      let store = newContextStore()
+      store.merge(["site"], %*{"name": "x"})
+      let name = store.arena.objGet(store.lookupPath(["site"]), "name")
+      let reader = store.track("@page index.html")
+      discard store.arena.getStr(name)
+      store.untrack()
 
-    discard store.track("@load site.yaml")
-    store.unbindPath(["site"])
-    store.untrack()
-    check reader in store.arena.invalidatedBy(store.consumer("@load site.yaml"))
+      discard store.track("@load site.yaml")
+      store.unbindPath(["site"])
+      store.untrack()
+      check reader in store.arena.invalidatedBy(store.consumer("@load site.yaml"))
 
   test "unloading a file in a directory removes its key":
-    let store = newContextStore()
-    store.mergePath(["posts", "a"], %*{"title": "A"})
-    store.mergePath(["posts", "b"], %*{"title": "B"})
-    let posts = store.lookupPath(["posts"])
-    let lister = store.track("@page index.html")
-    for key, value in store.arena.objPairs(posts): discard
-    store.untrack()
+    both_paths:
+      let store = newContextStore()
+      store.merge(["posts", "a"], %*{"title": "A"})
+      store.merge(["posts", "b"], %*{"title": "B"})
+      let posts = store.lookupPath(["posts"])
+      let lister = store.track("@page index.html")
+      for key, value in store.arena.objPairs(posts): discard
+      store.untrack()
 
-    discard store.track("@load posts/b.yaml")
-    store.unbindPath(["posts", "b"])
-    store.untrack()
-    check store.lookupPath(["posts", "b"]) == InvalidNodeId
-    check store.getPath(["posts"]) == %*{"a": {"title": "A"}}
-    check lister in store.arena.invalidatedBy(store.consumer("@load posts/b.yaml"))
+      discard store.track("@load posts/b.yaml")
+      store.unbindPath(["posts", "b"])
+      store.untrack()
+      check store.lookupPath(["posts", "b"]) == InvalidNodeId
+      check store.getPath(["posts"]) == %*{"a": {"title": "A"}}
+      check lister in store.arena.invalidatedBy(store.consumer("@load posts/b.yaml"))
 
   test "unbinding a path that does not exist changes nothing":
-    let store = newContextStore()
-    store.mergePath(["posts", "a"], %*{"title": "A"})
-    store.unbindPath(["posts", "missing"])
-    store.unbindPath(["nothing", "here"])
-    check store.getPath(["posts"]) == %*{"a": {"title": "A"}}
+    both_paths:
+      let store = newContextStore()
+      store.merge(["posts", "a"], %*{"title": "A"})
+      store.unbindPath(["posts", "missing"])
+      store.unbindPath(["nothing", "here"])
+      check store.getPath(["posts"]) == %*{"a": {"title": "A"}}
