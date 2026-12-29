@@ -153,7 +153,8 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   `{[.]collection[(attribute = $key|$parent.x)][attribute[[]]]}`; the user
   documentation is `docs/routing.md` and the specification is
   `test/path_router_spec.nim`, which routes JSON through `test/routing.nim`.
-  `$parent` walks a chain of NodeIds; nothing in the router builds JSON
+  Scopes, elements and the chain `$parent` walks are NodeIds; the router
+  copies nothing out of the arena for a page
 - A static template outside any dynamic directory takes the mapping at its own
   path as `item` (`hosting/seo.liquid` -> `hosting.seo`; the last key is the
   output name less its extension, so `version-1.2.liquid` -> `version-1.2`),

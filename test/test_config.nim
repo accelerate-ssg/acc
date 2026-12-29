@@ -204,6 +204,11 @@ build:
       check "before acc 0.2" in e.msg
       check "no longer reads" in e.msg
 
+  test "A build key that is not a list is not taken for the old format":
+    let config = loadConfig("manifest_version: v1\nbuild: nightly\n")
+    check config.workflows.len == 0
+    check config.genericConfig["build"].getStr == "nightly"
+
   test "read_config names the file of a config with the wrong version":
     let dir = getTempDir() / "acc_test_config_manifest"
     createDir(dir)

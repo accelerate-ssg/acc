@@ -15,7 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   template name grouped collection `a` by `b` when there was no `a.b`. Such a
   config is now an error that says what it is; write its steps as a workflow
   and the grouping as `{a[b]}`. `acc init` no longer ignores an empty
-  `accelerate.json` left by acc 0.2.1 and earlier.
+  `accelerate.json` left by acc 0.2.1 and earlier. For a program that uses
+  the library, `Config.legacyPaths` is gone, and `build` is no longer
+  removed from `genericConfig`.
 - The router no longer copies each page's `item`, `items` and parent out of
   the context as JSON: a page carries the context nodes the engines already
   rendered from, and `$parent` in a filter is read from the nodes of the
