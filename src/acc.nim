@@ -134,7 +134,6 @@ proc main() =
   case command.action:
   of ActionDev: site.dev_server(command.port)
   of ActionBuild: site.build(command)
-  of ActionTest: debug "Running test"
   of ActionClean: site.config.clean()
   of ActionRun: site.run(command.workflow)
   of ActionInit: init(command.root)

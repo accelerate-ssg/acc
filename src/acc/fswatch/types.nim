@@ -10,8 +10,6 @@ type
       discard
     path*: string
 
-  WatcherCallback* = proc(event: Event) {.closure, gcsafe.}
-
   Watch* = object
     path*: string
     kinds*: set[EventKind] = {etCreate, etModify, etDelete, etRename}
@@ -21,4 +19,3 @@ type
   WatcherConfig* = object
     watches*: seq[Watch]
     channel*: ptr Channel[Event]
-    callback*: WatcherCallback
