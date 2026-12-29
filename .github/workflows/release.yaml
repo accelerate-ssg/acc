@@ -7,6 +7,9 @@ on:
     branches:
       - "**"
 
+env:
+  NIM_VERSION: "2.4.4"
+
 jobs:
   build:
     strategy:
@@ -28,14 +31,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Cache Nim
-        uses: actions/cache@v6
-        with:
-          path: ~/.choosenim
-          key: ${{ runner.os }}-${{ matrix.os }}-nim-${{ hashFiles('**/nim.cfg') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.os }}-nim-
-
       - name: Cache Nimble
         uses: actions/cache@v6
         with:
@@ -44,10 +39,34 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ matrix.os }}-nimble-
 
+      # setup-nim-action downloads a built compiler on Linux and Windows, but
+      # on macOS it compiles one: 8 minutes on ARM and 18 on Intel. What it
+      # leaves in .nim_runtime is kept between runs, and the action is skipped
+      # when the compiler for this Nim version is there. It comes after the
+      # Nimble cache on purpose: that cache hashes every .nimble file in the
+      # checkout for its key, which the restored compiler would add to.
+      - name: Cache the Nim compiler (macOS)
+        id: nim-compiler
+        if: runner.os == 'macOS'
+        uses: actions/cache@v6
+        with:
+          path: .nim_runtime
+          key: ${{ matrix.os }}-${{ runner.arch }}-nim-compiler-${{ env.NIM_VERSION }}
+
       - name: Set up Nim
+        if: steps.nim-compiler.outputs.cache-hit != 'true'
         uses: jiro4989/setup-nim-action@v2
         with:
-          nim-version: "2.4.4"
+          nim-version: ${{ env.NIM_VERSION }}
+
+      # The two directories the action puts on the path.
+      - name: Use the cached Nim compiler (macOS)
+        if: steps.nim-compiler.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          echo "$PWD/.nim_runtime/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nimble/bin" >> "$GITHUB_PATH"
+          "$PWD/.nim_runtime/bin/nim" -v
 
       - name: Install Nim dependencies (macOS)
         if: runner.os == 'macOS'
