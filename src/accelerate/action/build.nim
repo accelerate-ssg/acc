@@ -133,6 +133,8 @@ proc start(state: State) =
   state.tracked_scripts.clear()
   state.loads_changes_only = false
   state.loaded_keys = @[]
+  state.markdown_sources.clear()
+  state.markdown_sources_complete = true
   state.command_ran = false
   state.context_changed = false
   state.render_filter = RenderFilter()
