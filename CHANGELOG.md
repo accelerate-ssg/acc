@@ -38,6 +38,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `src/posts/index.liquid`, gets the mapping entries of `posts`, but `index`,
   as `items`, ordered by key. They used to be empty.
 
+### Removed
+
+- Dead code and files: an unfinished config reader that nimble installed
+  with the library (`accelerate/types/config/file_v2.nim`), an empty module,
+  a dangling `script_runners/` symlink, unused helpers in the config, logger
+  and path modules, the file watcher's unused callback and `startWatching`,
+  and the command's unreachable test action. The library no longer exports
+  `getGenericConfig`, `split_config_path`, `keeps_build_id`, `write_output`,
+  `copy_output`, `posInfo` or `echo_with_line_info`; `write_pages` and
+  `copy_outputs` write the output.
+- `logger.nim` no longer marks itself `{.used.}`, so a module that imports
+  the logger without logging is warned about.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added
