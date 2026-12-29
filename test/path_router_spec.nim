@@ -3,7 +3,10 @@
 ## These tests define the routing grammar and the rules below, so a change
 ## to how templates route starts here.
 ##
-##   nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/path_router_spec.nim
+##   nim c -r -p:src --threads:on --mm:orc test/path_router_spec.nim
+##
+## It routes a JSON context through test/routing.nim, which reads each page's
+## item and items back from the arena nodes the router gives it.
 ##
 ## GRAMMAR
 ##
@@ -26,7 +29,8 @@
 ##   4. The normalisation that builds a name is the same one that compares in a
 ##      filter, so a name and its filter can never disagree.
 ##   5. $key is always available. $parent is available only when the enclosing
-##      segment produced exactly one element.
+##      segment produced exactly one element. In $parent.a.b the atom parent
+##      steps out to the element that one was bound under, while there is one.
 ##   6. The engine that renders a template names its output, from the file name
 ##      as written and before any binding expands. Both built-in engines drop
 ##      their extension and keep a known output ending (`sitemap.xml.liquid`
@@ -40,32 +44,14 @@
 ##      the mapping entries of its directory's node as items, in key order,
 ##      without the entry under `index`.
 
-import json, sequtils, sugar, unittest
+import json, unittest
 
-import accelerate/types/render_state
-import accelerate/types/render_state/file_router
 import accelerate/output_name
+import ./routing
 
 proc liquid_name(file_name: string): string {.nimcall, raises: [].} =
   output_name(file_name, ".liquid")
 
-
-proc paths(items: seq[RenderStateItem]): seq[string] =
-  items.map((i) => i.output_path)
-
-proc byPath(items: seq[RenderStateItem], wanted: string): RenderStateItem =
-  ## Never returns nil. A missing page yields a placeholder so the assertions
-  ## that follow fail with a useful message instead of aborting the whole run,
-  ## which matters while most of this suite is still red.
-  for item in items:
-    if item.output_path == wanted:
-      return item
-  return init_render_state_item(
-    source_path = "",
-    output_path = "<no page at " & wanted & ">",
-    item = newJNull(),
-    items = newJArray()
-  )
 
 proc isUnset(node: JsonNode): bool =
   node.isNil or node.kind == JNull
@@ -85,7 +71,6 @@ suite "path router: collections and selectors":
     check results.paths == @["about.html", "contact.html"]
 
     let about = results.byPath("about.html")
-    check about.key == "about"
     check about.item{"name"}.getStr == "about"
     check about.items.count == 1
 
@@ -102,7 +87,6 @@ suite "path router: collections and selectors":
     check results.paths == @["products/widget.html"]
 
     let widget = results.byPath("products/widget.html")
-    check widget.key == "widget"
     check widget.item{"name"}.getStr == "Widget"
 
   test "C4 an array collection with no selector is named by index":
@@ -146,9 +130,7 @@ suite "path router: scope and parent":
     ]
 
     let m5 = results.byPath("produkter/kubota/m5-092.html")
-    check m5.key == "m5-092"
     check m5.item{"id"}.getStr == "m5-092"
-    check m5.parent{"path"}.getStr == "kubota"
 
   test "C8 without a dot prefix the root collection is used, never the scope":
     # The manufacturer carries its own `products`, but the binding asks for the
@@ -162,7 +144,7 @@ suite "path router: scope and parent":
 
     check results.paths == @["produkter/kubota/root.html"]
 
-  test "C9 parent is recursive so templates can walk up":
+  test "C9 a scope nests through every level":
     let ctx = %* { "regions": [
       { "slug": "nordic", "manufacturers": [
         { "path": "kubota", "products": [ { "id": "m5-092" } ] }
@@ -173,9 +155,7 @@ suite "path router: scope and parent":
 
     check results.paths == @["nordic/kubota/m5-092.html"]
 
-    let m5 = results.byPath("nordic/kubota/m5-092.html")
-    check m5.parent{"path"}.getStr == "kubota"
-    check m5.parent{"parent"}{"slug"}.getStr == "nordic"
+    check results.byPath("nordic/kubota/m5-092.html").item == %* { "id": "m5-092" }
 
   test "C10 a literal template takes the enclosing scope as its item":
     let ctx = %* { "manufacturers": [
@@ -211,7 +191,6 @@ suite "path router: filters and joins":
 
     let hj = results.byPath("produkter/junkkari/hj172g.html")
     check hj.item{"id"}.getStr == "hj172g"
-    check hj.parent{"path"}.getStr == "junkkari"
 
   test "C12 a scalar foreign key matches exactly like a single element array":
     let ctx = %* {
@@ -268,7 +247,6 @@ suite "path router: merging and grouping":
     check results.paths == @["produkter/junkkari.html", "produkter/kubota.html"]
 
     let junkkari = results.byPath("produkter/junkkari.html")
-    check junkkari.key == "junkkari"
     check junkkari.items.count == 2
     # item is set only when exactly one element produced the page, so that its
     # type does not change as data grows.
@@ -291,7 +269,6 @@ suite "path router: merging and grouping":
     check "produkter/traktor.html" in results.paths
 
     let redskap = results.byPath("produkter/redskap.html")
-    check redskap.key == "redskap"
     check redskap.items.count == 2
 
     let traktor = results.byPath("produkter/traktor.html")
@@ -333,6 +310,92 @@ suite "path router: merging and grouping":
     expect ValueError:
       discard ctx.calculate_render_state_items_for(
         "produkter/{products[types[]]}/{products(id = $parent.id)[id]}.mustache")
+
+
+suite "path router: $parent":
+
+  test "P1 inside a nested binding $parent is the enclosing element":
+    let ctx = %* { "manufacturers": [
+      { "path": "kubota", "products": [
+        { "id": "m5-092", "maker": "kubota" },
+        { "id": "stray", "maker": "junkkari" }
+      ] }
+    ] }
+    let results = ctx.calculate_render_state_items_for(
+      "produkter/{manufacturers[path]}/{.products(maker = $parent.path)[id]}.mustache")
+
+    check results.paths == @["produkter/kubota/m5-092.html"]
+
+  test "P2 $parent.parent walks up one more bound element":
+    let ctx = %* { "regions": [
+      { "slug": "nordic", "manufacturers": [
+        { "path": "kubota", "products": [
+          { "id": "m5-092", "region": "nordic" },
+          { "id": "stray", "region": "baltic" }
+        ] }
+      ] }
+    ] }
+    let results = ctx.calculate_render_state_items_for(
+      "{regions[slug]}/{.manufacturers[path]}/" &
+      "{.products(region = $parent.parent.slug)[id]}.mustache")
+
+    check results.paths == @["nordic/kubota/m5-092.html"]
+
+  test "P3 the atom parent shadows an attribute of that name while there is an enclosing element":
+    let ctx = %* { "regions": [
+      { "slug": "nordic", "manufacturers": [
+        { "path": "kubota", "parent": { "slug": "decoy" }, "products": [
+          { "id": "m5-092", "region": "nordic" },
+          { "id": "stray", "region": "decoy" }
+        ] }
+      ] }
+    ] }
+    let results = ctx.calculate_render_state_items_for(
+      "{regions[slug]}/{.manufacturers[path]}/" &
+      "{.products(region = $parent.parent.slug)[id]}.mustache")
+
+    check results.paths == @["nordic/kubota/m5-092.html"]
+
+  test "P4 with no enclosing element parent is the attribute":
+    let ctx = %* {
+      "manufacturers": [ { "path": "kubota", "parent": { "slug": "group" } } ],
+      "products": [ { "id": "m5-092", "owner": "group" }, { "id": "stray", "owner": "kubota" } ]
+    }
+    let results = ctx.calculate_render_state_items_for(
+      "{manufacturers[path]}/{products(owner = $parent.parent.slug)[id]}.mustache")
+
+    check results.paths == @["kubota/m5-092.html"]
+
+  test "P5 the chain starts again after a segment that merged several elements":
+    # Below the merged redskap page, {.[id]} binds one product, which has no
+    # enclosing element to walk to: parent is that product's own attribute.
+    let ctx = %* {
+      "products": [
+        { "id": "a", "types": [ "redskap" ], "parent": { "tag": "x" } },
+        { "id": "b", "types": [ "redskap" ], "parent": { "tag": "y" } }
+      ],
+      "notes": [ { "id": "n1", "tag": "x" }, { "id": "n2", "tag": "y" } ]
+    }
+    let results = ctx.calculate_render_state_items_for(
+      "{products[types[]]}/{.[id]}/{notes(tag = $parent.parent.tag)[id]}.mustache")
+
+    check results.paths == @["redskap/a/n1.html", "redskap/b/n2.html"]
+
+  test "P6 $parent in a top-level binding is an error":
+    let ctx = %* { "products": [ { "id": "a" } ] }
+    expect ValueError:
+      discard ctx.calculate_render_state_items_for(
+        "{products(id = $parent.id)[id]}.mustache")
+
+  test "P7 a $parent path that is not there matches nothing":
+    let ctx = %* {
+      "manufacturers": [ { "path": "kubota" } ],
+      "products": [ { "id": "a", "maker": "kubota" } ]
+    }
+    for reference in ["$parent.missing", "$parent.path.deeper", "$parent.parent.path"]:
+      let results = ctx.calculate_render_state_items_for(
+        "{manufacturers[path]}/{products(maker = " & reference & ")[id]}.mustache")
+      check results.len == 0
 
 
 suite "path router: normalisation":
@@ -399,7 +462,6 @@ suite "path router: static templates":
     let about = results.byPath("about.html")
     check about.item == %* { "name": "About Us" }
     check about.items.count == 0
-    check about.parent.isUnset
 
   test "C26b with no content at its path, it takes the root context as item":
     let ctx = %* { "site": { "name": "Shop" } }

@@ -15,15 +15,11 @@ proc calculate_render_state*( cfg: Config, steps: seq[Step], store: ContextStore
 
   result = @[]
 
-  # One shared root-item copy per calculation — see RootItemCache.
-  let root_cache = newRootItemCache()
-
   for file in file_list:
     # add, not concat: concat builds a fresh seq holding everything routed
     # so far on every file, which is quadratic in the number of pages.
     result.add(
       store.calculate_render_state_items_for( file,
-        root_cache = root_cache,
         output_name = output_namer( file ) )
     )
 

@@ -140,7 +140,8 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 - Directories: `root`, `src`, `destination`, `content`, `config`, `work`, `scripts`, `build`
 
 **Render State** (`src/accelerate/types/render_state/`):
-- Tracks files to process: source path, output path, render flag, item/items data
+- Tracks the pages to render: source path, output path, and the arena nodes
+  behind `item` and `items`, which the engines render from
 - `calculate.nim` computes render state from config, steps, and context
 - The engine that renders a template names its output: the router asks the
   plugin for the template's extension (`output_namer` in `registry.nim`) for
@@ -151,11 +152,12 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   `file_router.nim` expands them against the context. A binding is
   `{[.]collection[(attribute = $key|$parent.x)][attribute[[]]]}`; the user
   documentation is `docs/routing.md` and the specification is
-  `test/path_router_spec.nim`
+  `test/path_router_spec.nim`, which routes JSON through `test/routing.nim`.
+  `$parent` walks a chain of NodeIds; nothing in the router builds JSON
 - A static template outside any dynamic directory takes the mapping at its own
   path as `item` (`hosting/seo.liquid` -> `hosting.seo`; the last key is the
   output name less its extension, so `version-1.2.liquid` -> `version-1.2`),
-  and the whole context, through `RootItemCache`, when there is none. One
+  and the whole context when there is none. One
   named `index` below the root also takes its directory's mapping entries, but
   `index`, as `items`, by key. `content_lookup.nim` does both, and
   `page_overlays.nim` does it again while the page is tracked. A path that has

@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   config is now an error that says what it is; write its steps as a workflow
   and the grouping as `{a[b]}`. `acc init` no longer ignores an empty
   `accelerate.json` left by acc 0.2.1 and earlier.
+- The router no longer copies each page's `item`, `items` and parent out of
+  the context as JSON: a page carries the context nodes the engines already
+  rendered from, and `$parent` in a filter is read from the nodes of the
+  enclosing entries. What a page receives is unchanged. Routing a site whose
+  static templates take the whole context no longer copies it either.
 
 ### Changed
 

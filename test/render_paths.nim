@@ -5,6 +5,7 @@ import accelerate/config
 import accelerate/types/render_state
 import accelerate/types/render_state/file_list
 import accelerate/types/render_state/file_router
+import ./routing
 import accelerate/page_context
 import accelerate/plugins/[registry, liquid_engine, mustache_engine]
 import arena_context_store
@@ -56,7 +57,7 @@ suite "The engine names the output":
 
   proc routed(ctx: JsonNode, file: string): seq[string] =
     ctx.calculate_render_state_items_for(file,
-      output_name = output_namer(file)).map((r) => r.output_path)
+      output_name = output_namer(file)).paths
 
   test "about.liquid builds about.html":
     check (%* {}).routed("version-1.2.liquid") == @["version-1.2.html"]
@@ -341,22 +342,22 @@ suite "Page path":
   test "a root template serves at its own name":
     let ctx = %* {"blommor": {"title": "Blommor"}}
     let results = ctx.calculate_render_state_items_for("blommor.mustache")
-    check results.map((r) => url_path(r.output_path)) == @["/blommor"]
+    check results.pages.map((r) => url_path(r.output_path)) == @["/blommor"]
 
   test "a root index serves at the site root":
     let ctx = %* {}
     let results = ctx.calculate_render_state_items_for("index.mustache")
-    check results.map((r) => url_path(r.output_path)) == @["/"]
+    check results.pages.map((r) => url_path(r.output_path)) == @["/"]
 
   test "a nested template keeps its directory":
     let ctx = %* {}
     let results = ctx.calculate_render_state_items_for("om-oss/film.mustache")
-    check results.map((r) => url_path(r.output_path)) == @["/om-oss/film"]
+    check results.pages.map((r) => url_path(r.output_path)) == @["/om-oss/film"]
 
   test "a nested index serves at its directory":
     let ctx = %* {}
     let results = ctx.calculate_render_state_items_for("om-oss/index.mustache")
-    check results.map((r) => url_path(r.output_path)) == @["/om-oss"]
+    check results.pages.map((r) => url_path(r.output_path)) == @["/om-oss"]
 
   test "a dynamic template follows the bound slug, not the filename":
     let ctx = %* {"pages": {
@@ -364,19 +365,19 @@ suite "Page path":
       "second": {"slug": "andra-sidan"},
     }}
     let results = ctx.calculate_render_state_items_for("{pages[slug]}.mustache")
-    check results.map((r) => url_path(r.output_path)) ==
+    check results.pages.map((r) => url_path(r.output_path)) ==
       @["/forsta-sidan", "/andra-sidan"]
 
   test "a dynamic key match names the page after the key":
     let ctx = %* {"pages": {"first": {}, "second": {}}}
     let results = ctx.calculate_render_state_items_for("nyheter/{pages}.mustache")
-    check results.map((r) => url_path(r.output_path)) ==
+    check results.pages.map((r) => url_path(r.output_path)) ==
       @["/nyheter/first", "/nyheter/second"]
 
   test "a dynamic segment resolving to index collapses like a static one":
     let ctx = %* {"pages": {"a": {"slug": "index"}}}
     let results = ctx.calculate_render_state_items_for("om-oss/{pages[slug]}.mustache")
-    check results.map((r) => url_path(r.output_path)) == @["/om-oss"]
+    check results.pages.map((r) => url_path(r.output_path)) == @["/om-oss"]
 
   test "the engines are given the same value for the same page":
     # Both engines derive from output_path alone, so routing an equivalent
@@ -384,8 +385,8 @@ suite "Page path":
     let ctx = %* {}
     let mustache = ctx.calculate_render_state_items_for("om-oss/film.mustache")
     let liquid = ctx.calculate_render_state_items_for("om-oss/film.liquid")
-    check mustache.map((r) => url_path(r.output_path)) ==
-      liquid.map((r) => url_path(r.output_path))
+    check mustache.pages.map((r) => url_path(r.output_path)) ==
+      liquid.pages.map((r) => url_path(r.output_path))
 
 
 # ============================================================================
@@ -405,45 +406,24 @@ suite "Nested dynamic segment over a group":
     # with one product must behave like a category with three.
     let results = ctx.calculate_render_state_items_for(
       "{products[cat]}/{.[slug]}.mustache")
-    check results.map((r) => r.output_path) ==
+    check results.pages.map((r) => r.output_path) ==
       @["muffins/a.html", "muffins/b.html", "solo/c.html"]
 
   test "the page of a one-element group binds that element":
     let results = ctx.calculate_render_state_items_for(
       "{products[cat]}/{.[slug]}.mustache")
-    let solo = results.filterIt(it.output_path == "solo/c.html")
-    check solo.len == 1
-    check solo[0].item["slug"].getStr == "c"
+    check results.paths.filterIt(it == "solo/c.html").len == 1
+    check results.byPath("solo/c.html").item["slug"].getStr == "c"
 
   test "a scoped selector still reaches a single bound element":
     let single = %* {"pages": {"only": {"slug": "s"}}}
     let results = single.calculate_render_state_items_for(
       "{pages}/{.[slug]}.mustache")
-    check results.map((r) => r.output_path) == @["only/s.html"]
+    check results.pages.map((r) => r.output_path) == @["only/s.html"]
 
   test "a scoped binding with no selector is unchanged":
     # {.} without a selector still lists the enclosing scope's own keys.
     let single = %* {"pages": {"only": {"a": 1, "b": 2}}}
     let results = single.calculate_render_state_items_for(
       "{pages}/{.}.mustache")
-    check results.map((r) => r.output_path) == @["only/a.html", "only/b.html"]
-
-
-suite "Render state item copy":
-
-  test "re-pointing an item keeps its arena node identities":
-    # The node sequences are what Liquid reads live data through; a copy
-    # that dropped them would fall back to the JsonNode snapshot silently.
-    let original = init_render_state_item(
-      source_path = "a.mustache",
-      output_path = "a.html",
-      render = true,
-      item_nodes = @[NodeId(7)],
-      items_nodes = @[NodeId(7), NodeId(8)])
-    let copied = init_render_state_item(
-      original, output_path = "b.html",
-      item = original.item, items = original.items)
-    check copied.item_nodes == @[NodeId(7)]
-    check copied.items_nodes == @[NodeId(7), NodeId(8)]
-    check copied.output_path == "b.html"
-    check copied.source_path == "a.mustache"
+    check results.pages.map((r) => r.output_path) == @["only/a.html", "only/b.html"]
