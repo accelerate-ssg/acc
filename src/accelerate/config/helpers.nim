@@ -69,7 +69,6 @@ proc describeKind(node: YamlNode): string =
   of yScalar: "a string"
   of ySequence: "a list"
   of yMapping: "a mapping"
-  else: "an alias"
 
 proc safeGet(node: YamlNode, key: string): Option[YamlNode] =
   # Indexing a non-mapping is not a KeyError — guard the kind explicitly
