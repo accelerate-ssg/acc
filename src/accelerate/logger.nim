@@ -1,6 +1,3 @@
-when defined(nimHasUsed):
-  {.used.}
-
 import json, locks, times, streams, sequtils
 import strutils, terminal, colors
 import std/exitprocs

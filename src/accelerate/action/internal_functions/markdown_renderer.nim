@@ -1,7 +1,6 @@
 import std/[json, strutils, tables]
 import ../../state as state_module
 import ../../config
-import ../../logger
 import markdown
 import arena_context_store
 import ./plain_headings
