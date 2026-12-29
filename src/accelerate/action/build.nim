@@ -66,7 +66,6 @@ proc load_context_cache(state: State) =
   state.build_id = id
   state.previous_stamp = some(loaded.get.stamp)
   state.content_stamp = state.previous_stamp
-  registerContentLoaders(state)
   notice "Continuing from the cached context of the previous build."
 
 proc forget(state: State) =
@@ -75,7 +74,6 @@ proc forget(state: State) =
   let outputs = state.context.previous_outputs
   state.context = newContextStore()
   state.context.previous_outputs = outputs
-  registerContentLoaders(state)
   state.has_previous_build = false
   state.content_stamp = none(Time)
 

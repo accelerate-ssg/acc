@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Breaking for programs that `import accelerate`: the JsonNode entry points
+  of the build context, left from before it was held in an arena, are gone.
+  On `ContextStore`: `setPlainPath`, the `{}` and `{}=` operators, `$`, and
+  `mergePath` with a JsonNode (merge an arena instead, as content loading
+  does: `loadContent`, then `mergePath(keys, arena, root)`). From the content
+  loader: `yamlToJson`, `jsonToJson`, `contentToJson`, `yamlLoad` and
+  `registerContentLoaders`, which registered a loader with the arena that
+  nothing called. Also `runWorkflowByName` (use `runWorkflow` with
+  `findWorkflow`), and the unused `ContextKeyFormatError` and
+  `ContextNodeAssignmentError`. A build gives the same output as before.
 - Dead code and files: an unfinished config reader that nimble installed
   with the library (`accelerate/types/config/file_v2.nim`), an empty module,
   a dangling `script_runners/` symlink, unused helpers in the config, logger

@@ -1,5 +1,5 @@
-import std/[algorithm, json, options, os, sequtils, sets, strutils, tables, times]
-import yaml/[data, hints, native, parser, stream, tojson]
+import std/[algorithm, options, os, sequtils, sets, strutils, tables, times]
+import yaml/[data, hints, native, parser, stream]
 import ../../logger
 import ../../portable_path
 
@@ -10,48 +10,11 @@ import ./[step_helpers, key_stack, markdown_renderer]
 import ../../page_context
 import ../../plugins/registry
 
-proc yamlToJson*(data: string): JsonNode =
-  ## Parse YAML content. NimYAML parses a superset of JSON, so this also
-  ## serves .json files matched by @yaml step globs, exactly as the
-  ## pre-arena loader did. Multi-document files parse as an array.
-  let json_nodes_seq = loadToJson(data)
-  if json_nodes_seq.len == 1:
-    json_nodes_seq[0]
-  else:
-    var docs = newJArray()
-    for json_node in json_nodes_seq:
-      docs.add(json_node)
-    docs
-
-proc jsonToJson*(data: string): JsonNode =
-  ## Parse JSON content with std/json, which is about twice as fast as
-  ## routing it through NimYAML. JSON is a YAML subset, so the trees agree:
-  ## verified over every .json file in the hosted sites (519 files, 5.6 MB)
-  ## with no difference, and over the edge cases the two parsers could
-  ## disagree on — duplicate keys, int/float typing, exponents, unicode
-  ## escapes, BOM, top-level scalars and arrays.
-  ##
-  ## Two cases do differ, and only one needs handling. An empty or
-  ## whitespace-only file is an empty YAML stream, which yamlToJson renders
-  ## as an empty array, while std/json raises; that is preserved below so a
-  ## content file that loads today keeps loading. (The other: an integer too
-  ## large for int64 raises in NimYAML and parses in std/json, which is the
-  ## permissive direction and needs no special case.)
-  if data.strip.len == 0:
-    return newJArray()
-  parseJson(data)
-
-proc contentToJson*(path, data: string): JsonNode =
-  ## Route by extension: .json takes the fast path, everything else is YAML.
-  ## No longer how content is loaded, see `contentToArena`; kept as what the
-  ## direct loaders are tested against.
-  if path.toLowerAscii.endsWith(".json"): jsonToJson(data) else: yamlToJson(data)
-
 # ─── Loading straight into an arena ─────────────────────────────────────
 #
 # The loaders below build arena nodes from the parser's output, with no
-# JsonNode in between, and give the tree `fromJson(contentToJson(...))`
-# gives. Each container is created when it closes, at its exact size, so
+# JsonNode in between, and give the tree std/json and NimYAML's JSON
+# construction gave before them (test/direct_loaders.frozen.txt). Each container is created when it closes, at its exact size, so
 # its children have lower ids than it does and a repeated key leaves the
 # value it replaced behind, unreachable. That is why content is parsed into
 # an arena of its own (`loadContent`) and only then copied or merged into
@@ -136,11 +99,11 @@ proc add_value(b: var YamlBuild, node: NodeId, what: string) =
 
 proc yamlToArena*(arena: var Arena, data: string): NodeId =
   ## Parse YAML into a new subtree of the arena, from NimYAML's event stream,
-  ## and return its root: the tree `fromJson(yamlToJson(data))` gives, and
-  ## the same exceptions for what that rejects. A stream of several documents,
+  ## and return its root: the tree NimYAML's `loadToJson` gave, and the same
+  ## exceptions for what that rejects. A stream of several documents,
   ## or of none, is an array of them.
   ##
-  ## Three inputs give `yamlToJson` a tree with a nil or a cycle in it, which
+  ## Three inputs gave `loadToJson` a tree with a nil or a cycle in it, which
   ## `fromJson` crashes on: an alias of an anchor that was never defined, an
   ## alias inside the container its anchor is on, and an alias of an anchor
   ## on a whole document that is a scalar (`constructJson` does not record
@@ -225,14 +188,15 @@ proc yamlToArena*(arena: var Arena, data: string): NodeId =
     all
 
 proc jsonToArena*(arena: var Arena, data: string): NodeId =
-  ## `jsonToJson` into an arena: the arena's JSON parser, and an empty or
-  ## whitespace-only file as an empty array.
+  ## JSON into an arena with the arena's JSON parser, and an empty or
+  ## whitespace-only file as an empty array, as an empty YAML stream is.
   if data.strip.len == 0:
     return arena.newArr(initialCap = 0)
   arena.loadJson(data)
 
 proc contentToArena*(arena: var Arena, path, data: string): NodeId =
-  ## Route by extension, as `contentToJson` does.
+  ## Route by extension: .json takes the arena's JSON parser, everything
+  ## else is YAML.
   if path.toLowerAscii.endsWith(".json"): arena.jsonToArena(data)
   else: arena.yamlToArena(data)
 
@@ -243,25 +207,6 @@ proc loadContent*(path, data: string): tuple[arena: Arena, root: NodeId] =
   result.arena = initArena()
   result.arena.tracking = nil
   result.root = result.arena.contentToArena(path, data)
-
-proc yamlLoad*(arena: var Arena, data: string, path: string): NodeId =
-  ## Arena LoadProc for YAML content: a fresh subtree, every created node
-  ## tagged with the file's origin. The nodes and their records are those
-  ## `fromJson(contentToJson(path, data))` makes.
-  let (content, root) = loadContent(path, data)
-  let oid = arena.registerOrigin(sfYaml, path)
-  arena.pushOrigin(oid)
-  try:
-    result = arena.copySubtree(content, root)
-  finally:
-    arena.popOrigin()
-
-proc registerContentLoaders*(state: State) =
-  ## Register the content loaders on the context's arena, so changed
-  ## files can later be reloaded by extension without going through a
-  ## step. One registration covers all three extensions; yamlLoad routes
-  ## .json to the arena's JSON parser internally via contentToArena.
-  state.context.arena.registerLoader("yaml", @[".yml", ".yaml", ".json"], yamlLoad)
 
 proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: string) =
   stack.mark()
