@@ -340,7 +340,9 @@ Assets that `@copy` skipped because they had not changed are not listed.
 
 `acc clean` deletes the `work`, `build` and `destination` directories,
 and the id file next to `destination`. The cache goes with them, so the next
-build is a full one.
+build is a full one. They are deleted wherever they are, so
+`acc clean --destination /srv/www/example` deletes `/srv/www/example` and
+`/srv/www/example.build-id`.
 
 ## Inspecting the setup
 
