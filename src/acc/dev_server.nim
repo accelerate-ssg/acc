@@ -253,9 +253,8 @@ proc read_forwards(site: Site): seq[Forward] =
         "; until then its requests are answered with 502."
 
 proc rebuild(changed, removed: seq[string]) {.gcsafe.} =
-  ## Rebuild for a batch of watcher events — selectively, through the
-  ## same classifier and render filter CLI builds use — then persist the
-  ## context and tell the tabs.
+  ## Build the site again for a batch of watcher events, and tell every
+  ## tab to reload when it succeeded.
   {.cast(gcsafe).}:
     let old_parsing_context = get_parsing_context()
     set_parsing_context("rebuild")
@@ -398,16 +397,14 @@ proc dev_server*( served: Site, port: Option[int] ) =
   var channel: Channel[Event]
   channel.open()
 
-  # Watch content alongside the sources: a content edit lands in the
-  # rebuild-everything branch, while the shadow query reports what a
-  # selective rebuild would cover.
+  # Watch content alongside the sources, so a content edit rebuilds too.
   var watches = @[
     Watch(path: src_dir)
   ]
   if content_dir != "" and content_dir.dirExists:
     watches.add(Watch(path: content_dir))
 
-  var watcherConfig = newWatcherConfig(watches, nil, channel)
+  var watcherConfig = newWatcherConfig(watches, channel)
 
   # The watcher is the only other thread; it just feeds the channel.
   var watcherThread: Thread[ptr WatcherConfig]
