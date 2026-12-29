@@ -35,7 +35,7 @@ suite "read_config":
   setup:
     let root = getTempDir() / "acc_read_config_test"
     createDir(root)
-    writeFile(root / "acc.yaml", "directories:\n  src: src\n  work: /var/work\n")
+    writeFile(root / "acc.yaml", "manifest_version: v1\ndirectories:\n  src: src\n  work: /var/work\n")
 
   teardown:
     removeDir(root)
@@ -52,7 +52,7 @@ suite "read_config":
   test "a missing or malformed file is an error that names it":
     expect SiteError: discard read_config(root, "other.yaml")
     check read_config(root, "other.yaml", required = false).directories.src == ""
-    writeFile(root / "acc.yaml", "directories: [a]\n")
+    writeFile(root / "acc.yaml", "manifest_version: v1\ndirectories: [a]\n")
     try:
       discard read_config(root, "acc.yaml")
       check false
@@ -67,7 +67,7 @@ suite "Directory flags":
       elsewhere = getTempDir() / "acc_directory_flags_elsewhere"
     createDir(root)
     writeFile(root / "acc.yaml",
-      "directories:\n  src: src\n  destination: public\n  work: .work\n  build: .build\n")
+      "manifest_version: v1\ndirectories:\n  src: src\n  destination: public\n  work: .work\n  build: .build\n")
 
   teardown:
     removeDir(root)

@@ -45,11 +45,6 @@ type
 
   Config* = object
     manifestVersion*: string
-    legacyPaths*: bool        ## Set by the pre-0.2 config converter: route
-                              ## templates with the legacy path grammar,
-                              ## where `{a.b}` falls back to grouping
-                              ## collection `a` by attribute `b` when no
-                              ## context node exists at path `a.b`.
     ## Load the persisted context before building and save it after.
     useCache*: bool
     outputMode*: OutputMode
