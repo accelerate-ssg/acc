@@ -55,7 +55,7 @@ Options:
 
 type
   Action* = enum
-    ActionNone, ActionBuild, ActionDev, ActionTest,
+    ActionNone, ActionBuild, ActionDev,
     ActionClean, ActionRun, ActionInit
 
   Command* = object
