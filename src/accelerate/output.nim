@@ -98,12 +98,6 @@ proc copy_with(mode: OutputMode, source, path: string) =
     through_temporary(path, temporary):
       copy_or_clone(source, temporary)
 
-proc write_output*(state: State, path, content: string) =
-  write_with(state.config.outputMode, path, content)
-
-proc copy_output*(state: State, source, path: string) =
-  copy_with(state.config.outputMode, source, path)
-
 # Writing and copying many files ------------------------------------------
 #
 # A build's files are independent of each other, and each one is mostly
