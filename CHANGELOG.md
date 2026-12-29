@@ -69,14 +69,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1,800 pages and 1,900 content files took 3.2 seconds and now takes 1.8. A
   cache written by an earlier acc is ignored with a warning and written
   again by the first build.
-- Requires pitchfork 0.6.0. Since 0.5.0 it shares compiled partials between
+- Requires pitchfork 0.7.0. Since 0.5.0 it shares compiled partials between
   renders and reports the partials a render used; a Liquid filter registered
   under a name already in use fails, and `date_now` is gone. 0.6.0 fixes
   Liquid where it differed from Ruby Liquid, so some pages render
   differently: `and` and `or` no longer bind tighter than comparisons,
   `first` and `last` of nothing are nil, a comparison with nil is false
   instead of an error, `date` keeps a time's own UTC offset, and an
-  include's parameters reach the includes nested in it. See pitchfork's
+  include's parameters reach the includes nested in it. 0.7.0 goes further
+  the same way: `blank` is a keyword, and a variable of that name can no
+  longer be read whole; nil is not `empty`, so use `blank` for a test that
+  nil should pass; nothing `contains` nil or false; and an unknown operator
+  in a condition or a comment that is not closed fails the page instead of
+  rendering something else. It adds the `has`, `reject`, `find`,
+  `find_index` and `squish` filters and the `doc` tag, and `break` and
+  `continue` no longer hang or lose the rest of a page. See pitchfork's
   changelog for each.
 - A change to a Liquid partial renders the pages that include it instead of
   the whole site. Pages record every partial they ask for, nested ones, those
