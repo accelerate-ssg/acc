@@ -136,6 +136,8 @@ This applies to `--using=git`, `--using=mtime` and the rebuilds of
 | A new entry in a collection | The new page, and the pages that read the collection, such as an index that lists it |
 | An entry removed from a list | The pages that read the list; the entry's page is deleted from `destination` |
 | A removed content file | The pages that read it; when it was an entry of a [directory collection](content.md#a-directory-as-a-collection), its page is deleted from `destination` |
+| Content at a static page's own path, new, changed or removed | That page, which takes it as `item` ([routing](routing.md#a-static-templates-own-content)) |
+| An entry added to or removed from the directory of an index page | The index page, which lists the directory's entries as `items` |
 | A removed template | Nothing; its pages are deleted from `destination` |
 | A Liquid partial, changed, new or removed | The pages that include it, also through another partial or by a name from a variable, and those that asked for it while it was missing |
 | An asset that `@copy` copies | That asset alone; the others are not looked at |

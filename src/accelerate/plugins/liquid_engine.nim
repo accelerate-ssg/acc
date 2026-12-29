@@ -73,8 +73,7 @@ proc run(step: Step, state: State) =
           let absolute_path = src_dir / render_item.source_path
           compiled[render_item.source_path] = compile_template(state.read_source(absolute_path))
 
-        let overlays = page_overlays(state.context.arena, render_item.item_nodes,
-                                     render_item.items_nodes, render_item.output_path)
+        let overlays = page_overlays(state.context, render_item)
 
         var used = new HashSet[string]
         state.add_page(render_item.output_path,

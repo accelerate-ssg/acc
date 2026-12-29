@@ -152,6 +152,18 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   `{[.]collection[(attribute = $key|$parent.x)][attribute[[]]]}`; the user
   documentation is `docs/routing.md` and the specification is
   `test/path_router_spec.nim`
+- A static template outside any dynamic directory takes the mapping at its own
+  path as `item` (`hosting/seo.liquid` -> `hosting.seo`; the last key is the
+  output name less its extension, so `version-1.2.liquid` -> `version-1.2`),
+  and the whole context, through `RootItemCache`, when there is none. One
+  named `index` below the root also takes its directory's mapping entries, but
+  `index`, as `items`, by key. `content_lookup.nim` does both, and
+  `page_overlays.nim` does it again while the page is tracked. A path that has
+  a mapping is read like any value. One that has none is looked up untracked,
+  since a miss in the arena depends on every key of the node it stops at (the
+  root, mostly), which a shrinking list rebinds. The page reads an
+  `@content:<path>` entry beside the partials' instead, and `compute_stale`
+  writes it once a mapping is there (`change_content_paths`)
 - `file_list.nim` generates relative file paths from source directory with glob filtering
 
 **HTML post-processing** (`src/accelerate/types/html/`):

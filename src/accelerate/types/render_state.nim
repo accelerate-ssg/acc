@@ -1,6 +1,9 @@
 import json
 
 import arena_context_store
+import ./render_state/content_lookup
+
+export content_lookup
 
 type
   Path* = string
@@ -25,6 +28,10 @@ type
     item_nodes*: seq[NodeId]
     ## The context nodes behind items.
     items_nodes*: seq[NodeId]
+    ## For a static template outside any dynamic directory, where its own
+    ## content is. The engines look it up again while they track the page,
+    ## so the page depends on whether it is there. Inactive for other pages.
+    content*: ContentLookup
 
   RenderState* = seq[RenderStateItem]
 
@@ -37,7 +44,8 @@ proc init_render_state_item*(
   key: string = "",
   parent: JsonNode = nil,
   item_nodes: seq[NodeId] = @[],
-  items_nodes: seq[NodeId] = @[]
+  items_nodes: seq[NodeId] = @[],
+  content: ContentLookup = ContentLookup()
 ): RenderStateItem =
   result = RenderStateItem()
   result.source_path = source_path
@@ -49,6 +57,7 @@ proc init_render_state_item*(
   result.parent = parent
   result.item_nodes = item_nodes
   result.items_nodes = items_nodes
+  result.content = content
 
 proc init_render_state_item*(
   render_state_item: RenderStateItem,
@@ -72,5 +81,6 @@ proc init_render_state_item*(
             key = key,
          parent = parent,
      item_nodes = render_state_item.item_nodes,
-    items_nodes = render_state_item.items_nodes
+    items_nodes = render_state_item.items_nodes,
+        content = render_state_item.content
   )

@@ -32,6 +32,13 @@
 ##      their extension and keep a known output ending (`sitemap.xml.liquid`
 ##      builds `sitemap.xml`), adding `.html` otherwise. A value's dots are
 ##      never an ending.
+##   7. A static template outside any dynamic directory takes the mapping at
+##      its own path as item: each directory a key, then its output name less
+##      the output's extension (`posts/terms.liquid` reads `posts.terms`).
+##      Without a mapping there, item is the whole context.
+##   8. Such a template whose output is named index, below the root, takes
+##      the mapping entries of its directory's node as items, in key order,
+##      without the entry under `index`.
 
 import json, sequtils, sugar, unittest
 
@@ -383,21 +390,128 @@ suite "path router: normalisation":
 
 suite "path router: static templates":
 
-  test "C26 a static template at the root takes the root context as item":
+  test "C26 a static template takes the content at its own path as item":
     let ctx = %* { "about": { "name": "About Us" } }
     let results = ctx.calculate_render_state_items_for("about.mustache")
 
     check results.paths == @["about.html"]
 
     let about = results.byPath("about.html")
-    check about.item == ctx
+    check about.item == %* { "name": "About Us" }
+    check about.items.count == 0
     check about.parent.isUnset
+
+  test "C26b with no content at its path, it takes the root context as item":
+    let ctx = %* { "site": { "name": "Shop" } }
+    let about = ctx.calculate_render_state_items_for("about.mustache").byPath("about.html")
+
+    check about.item == ctx
+    check about.items.count == 0
+
+  test "C26c a list at its path is not its content":
+    # A blog.yaml that is a list, beside blog.liquid.
+    let ctx = %* { "blog": [ { "title": "a" } ] }
+    let blog = ctx.calculate_render_state_items_for("blog.liquid",
+      output_name = liquid_name).byPath("blog.html")
+
+    check blog.item == ctx
+
+  test "C26d each directory is a key":
+    let ctx = %* { "brands": { "terms": { "title": "Terms" } }, "terms": { "title": "Other" } }
+    let terms = ctx.calculate_render_state_items_for("brands/terms.liquid",
+      output_name = liquid_name).byPath("brands/terms.html")
+
+    check terms.item == %* { "title": "Terms" }
+
+  test "C26e a dashed name is one key":
+    let ctx = %* { "products": { "return-policy": { "title": "Returns" } } }
+    let page = ctx.calculate_render_state_items_for("products/return-policy.liquid",
+      output_name = liquid_name).byPath("products/return-policy.html")
+
+    check page.item == %* { "title": "Returns" }
+
+  test "C26f only the output's extension goes, so a dotted name is one key":
+    let ctx = %* { "version-1.2": { "title": "1.2" }, "version-1": { "title": "1" } }
+    let page = ctx.calculate_render_state_items_for("version-1.2.liquid",
+      output_name = liquid_name).byPath("version-1.2.html")
+
+    check page.item == %* { "title": "1.2" }
+
+  test "C26g a template that names its output's extension reads the same key":
+    let ctx = %* { "products": { "terms": { "title": "Terms" } } }
+    for file in ["products/terms.liquid", "products/terms.html.liquid"]:
+      let page = ctx.calculate_render_state_items_for(file,
+        output_name = liquid_name).byPath("products/terms.html")
+      check page.item == %* { "title": "Terms" }
 
   test "C27 a static template under literal directories keeps them in the path":
     let ctx = %* { "about": { "name": "About Us" } }
     let results = ctx.calculate_render_state_items_for("a/b/c/about.mustache")
 
     check results.paths == @["a/b/c/about.html"]
+    # a.b.c.about is not there, so the whole context.
+    check results.byPath("a/b/c/about.html").item == ctx
+
+  test "C29 an index page lists its directory's entries as items, by key":
+    let ctx = %* { "posts": {
+      "index": { "title": "All posts" },
+      "second": { "title": "B" },
+      "first": { "title": "A" },
+      "count": 2,
+      "tags": [ "x" ]
+    } }
+    let index = ctx.calculate_render_state_items_for("posts/index.liquid",
+      output_name = liquid_name).byPath("posts/index.html")
+
+    # Its own content is the entry under index, which is not one of the items;
+    # neither are the entries that are not mappings.
+    check index.item == %* { "title": "All posts" }
+    check index.items == %* [ { "title": "A" }, { "title": "B" } ]
+
+  test "C29b an index page without an index entry still lists the entries":
+    let ctx = %* { "posts": { "first": { "title": "A" } } }
+    let index = ctx.calculate_render_state_items_for("posts/index.liquid",
+      output_name = liquid_name).byPath("posts/index.html")
+
+    check index.item == ctx
+    check index.items == %* [ { "title": "A" } ]
+
+  test "C29c an index page over a list or nothing has no items":
+    for ctx in [%* { "posts": [ { "title": "A" } ] }, %* {}]:
+      let index = ctx.calculate_render_state_items_for("posts/index.liquid",
+        output_name = liquid_name).byPath("posts/index.html")
+      check index.items.count == 0
+      check index.item == ctx
+
+  test "C29d the root index has its own content but no items":
+    let ctx = %* { "index": { "title": "Home" }, "about": { "title": "About" } }
+    let index = ctx.calculate_render_state_items_for("index.liquid",
+      output_name = liquid_name).byPath("index.html")
+
+    check index.item == %* { "title": "Home" }
+    check index.items.count == 0
+
+  test "C29e only an index lists its directory":
+    let ctx = %* { "posts": { "first": { "title": "A" } } }
+    let page = ctx.calculate_render_state_items_for("posts/archive.liquid",
+      output_name = liquid_name).byPath("posts/archive.html")
+
+    check page.items.count == 0
+
+  test "C29f a static template in a grouped directory keeps its group":
+    let ctx = %* {
+      "products": [
+        { "id": "a", "category": "tools" },
+        { "id": "b", "category": "tools" }
+      ],
+      "tools": { "index": { "title": "not this" } }
+    }
+    let index = ctx.calculate_render_state_items_for("{products[category]}/index.liquid",
+      output_name = liquid_name).byPath("tools/index.html")
+
+    check index.items == %* [ { "id": "a", "category": "tools" }, { "id": "b", "category": "tools" } ]
+    check index.item == index.items
+    check not index.content.active
 
   test "C28 an unknown collection yields no pages and does not raise":
     let ctx = %* { "other": [ { "id": "a" } ] }
