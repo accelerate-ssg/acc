@@ -10,3 +10,13 @@ proc load*(ctx: ContextStore, keys: openArray[string], value: JsonNode) =
   ## `value` as the content of a .json file loaded at `keys`.
   let (src, root) = loadContent("fixture.json", $value)
   ctx.mergePath(keys, src, root)
+
+proc load_file*(arena: var Arena, data, path: string): NodeId =
+  ## A content file parsed as a build parses it, copied into `arena` as a
+  ## fresh subtree with every node tagged with the file's origin, as
+  ## `mergePath` copies what the context does not have yet.
+  let (content, root) = loadContent(path, data)
+  let origin = arena.registerOrigin(sfYaml, path)
+  arena.pushOrigin(origin)
+  try: result = arena.copySubtree(content, root)
+  finally: arena.popOrigin()

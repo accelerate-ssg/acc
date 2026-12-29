@@ -62,7 +62,7 @@ suite "Writing pages":
     # What a build does, up to where it writes.
     site.state.source_files = @["index.liquid", "about.liquid"]
     site.state.render_filter.all = true
-    site.state.runWorkflowByName("build")
+    site.state.runWorkflow(findWorkflow(site.state.config, "build"))
     check not fileExists(root / "public/index.html")
     check site.state.written_outputs.len == 0
     check site.state.pages["index.html"] == "<p id=\"/\">first</p>"

@@ -281,10 +281,6 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
   else:
     warn indent, "Workflow '", workflow.name, "' has no steps or sub-workflows"
 
-proc runWorkflowByName*(state: State, name: string) =
-  let workflow = findWorkflow(state.config, name)
-  runWorkflow(state, workflow)
-
 proc runAllWorkflows*(state: State) =
   for workflow in state.config.workflows:
     runWorkflow(state, workflow)
