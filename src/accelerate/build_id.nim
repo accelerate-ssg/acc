@@ -18,7 +18,7 @@ import ./config
 
 const build_id_name = "build-id"
 
-proc keeps_build_id*(cfg: Config): bool =
+proc keeps_build_id(cfg: Config): bool =
   cfg.directories.work != "" and cfg.directories.destination != ""
 
 proc work_id_file*(cfg: Config): string =

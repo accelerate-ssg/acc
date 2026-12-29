@@ -28,9 +28,6 @@ proc glob*(pattern: string): Glob =
 proc matches*(path: string, pattern: Glob): bool =
   glob_lib.matches(path.normalized, pattern)
 
-proc matches*(path, pattern: string): bool =
-  path.matches(glob(pattern))
-
 proc is_hidden(name: string): bool =
   name.len >= 2 and name[0] == '.' and name != ".."
 
