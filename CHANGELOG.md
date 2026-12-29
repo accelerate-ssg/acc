@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 ### Added
 
 - `acc dev` can forward requests under a path to another server, as a site's
@@ -454,7 +456,8 @@ audited against this line; the outcome:
 - Static templates now correctly populate `item` from matching context key. For example, `about.mustache` will have `item` set to the value of `about` in the context, allowing `{{item.name}}` to work as expected. This restores behavior that was broken in 0.1.0.
 - Dynamic templates with object-based collections now correctly populate `item`. For example, `products/{products}.mustache` with context `{ "products": { "widget": { "name": "Widget" } } }` will have `item` set to the product object.
 
-[Unreleased]: https://github.com/accelerate-ssg/acc/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/accelerate-ssg/acc/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/accelerate-ssg/acc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/accelerate-ssg/acc/compare/v0.2.6...v0.3.0
 [0.2.6]: https://github.com/accelerate-ssg/acc/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/accelerate-ssg/acc/compare/v0.2.4...v0.2.5
