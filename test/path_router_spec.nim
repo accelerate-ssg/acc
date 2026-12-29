@@ -21,9 +21,9 @@
 ## RULES
 ##
 ##   1. Literal path segments never change scope. Only a binding does.
-##   2. Elements whose name collides merge onto one page. `items` accumulates,
-##      `key` holds the shared name, `item` is set only when exactly one
-##      element produced the page.
+##   2. Elements whose name collides merge onto one page, named by the shared
+##      name. `items` accumulates, `item` is set only when exactly one element
+##      produced the page.
 ##   3. Comparison treats both sides as sets, scalars being one-element sets,
 ##      and matches on non-empty intersection.
 ##   4. The normalisation that builds a name is the same one that compares in a

@@ -315,7 +315,7 @@ suite "Two sites in one process":
 
   test "a config that is missing or wrong":
     expect SiteError: discard open_site(dir)
-    write(dir / "acc.yaml", "workflows: 3")
+    write(dir / "acc.yaml", "manifest_version: v1\nworkflows: 3")
     expect SiteError: discard open_site(dir)
 
 var failure: string
