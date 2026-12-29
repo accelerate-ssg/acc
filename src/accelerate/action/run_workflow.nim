@@ -252,8 +252,9 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
     finally:
       state.context.untrack()
     # Only a rendering step's pages are routes. A @copy or @yaml step has a
-    # render state too — the router names every file it is handed
-    # `<name>.html`, whichever step's glob pulled it in — but nothing writes
+    # render state too — the router names every file it is handed by the
+    # rule of the engine for its extension, or by the default one that makes
+    # `a.jpg` `a.html`, whichever step's glob pulled it in — but nothing writes
     # those, so recording them filled the route table with pairs like
     # (assets/images/a.jpg, assets/images/a.html). Every pre-0.2 site has a
     # copy-only workflow, since convertLegacyConfig makes one workflow per

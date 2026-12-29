@@ -15,22 +15,30 @@ renders. Assets copied by `@copy` keep their path as it is.
 
 ## Static templates
 
-A template with no braces in its path produces one page, at the same path
-with `.html` in place of the template's extension:
+A template with no braces in its path produces one page, at the same path.
+The engine that renders it names the file: it drops its own extension, and
+adds `.html` unless what is left already ends in one of these output
+extensions: `html`, `htm`, `xml`, `css`, `js`, `mjs`, `json`, `txt`, `svg`,
+`webmanifest`, `md` and `yaml`:
 
 | Template | Output | `page.path` |
 |---|---|---|
 | `src/index.liquid` | `index.html` | `/` |
 | `src/about.liquid` | `about.html` | `/about` |
+| `src/about.html.liquid` | `about.html` | `/about` |
 | `src/blog/index.liquid` | `blog/index.html` | `/blog` |
 | `src/sv/om-oss.liquid` | `sv/om-oss.html` | `/sv/om-oss` |
+| `src/sitemap.xml.liquid` | `sitemap.xml` | `/sitemap.xml` |
 
 `page.path` is the URL the page is served at, which [templates](templates.md)
-can read.
+can read. An output that is not HTML keeps its extension in it.
 
-The output always ends in `.html`. `src/sitemap.xml.liquid` produces
-`sitemap.xml.html`, so a file that must keep another extension has to be a
-static asset that `@copy` copies.
+So `src/sitemap.xml.liquid` produces `sitemap.xml`, and `src/feed.json.mustache`
+`feed.json`. `@postprocess` only reads `.html` pages, so it leaves those alone.
+The name is decided on the template's file name as written, before any
+binding is filled in: `src/{posts[slug]}.liquid` with a slug of
+`leaving-node.js` produces `leaving-node.js.html`, and
+`src/feeds/{posts[slug]}.json.liquid` produces `feeds/<slug>.json`.
 
 A static template reads its content by name, for example
 `{{ about.title }}` for `content/about.yaml`. See

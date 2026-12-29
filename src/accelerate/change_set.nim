@@ -42,7 +42,9 @@ type
 const partial_endings = [("@liquid", @[".html", ".liquid"]),
                          ("@mustache", @[".mustache"])]
   ## What each template engine reads as a partial from anywhere in the source
-  ## directory, whether or not the step names a partial directory.
+  ## directory, whether or not the step names a partial directory. These are
+  ## source endings, not output ones: `about.html.liquid` ends in `.liquid`
+  ## whatever the engine names its output.
 
 proc loads_as_partial*(cfg: Config, relative: string): bool =
   ## Whether a template step can include this source file as a partial and
