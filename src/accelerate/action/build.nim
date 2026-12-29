@@ -234,7 +234,7 @@ proc keep_unfinished(state: State, changes: ChangeSet) =
     state.unfinished = Unfinished(everything: true)
   else:
     state.unfinished = Unfinished(changes: changes.changed & changes.removed,
-      pages: state.render_filter.pages, modules: state.render_filter.modules_all)
+      pages: state.render_filter.pages)
 
 proc with_unfinished(state: State, changes: ChangeSet): ChangeSet =
   ## The changes of the build before, if it failed, and the new ones. What is
