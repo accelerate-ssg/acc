@@ -1,0 +1,12 @@
+## Putting content into a test's context the way a build does: parsed into an
+## arena of its own, then merged into the context from there.
+
+import std/json
+import arena_context_store
+import accelerate/types/context_store
+import accelerate/action/internal_functions/yaml_loader
+
+proc load*(ctx: ContextStore, keys: openArray[string], value: JsonNode) =
+  ## `value` as the content of a .json file loaded at `keys`.
+  let (src, root) = loadContent("fixture.json", $value)
+  ctx.mergePath(keys, src, root)

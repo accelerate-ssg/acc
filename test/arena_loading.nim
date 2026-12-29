@@ -227,18 +227,31 @@ suite "Arena loading - reload precision":
 
 suite "Content parsing routes by extension":
 
+  proc loaded(path, data: string): string =
+    ## The tree a content file loads as, as JSON text.
+    let (arena, root) = loadContent(path, data)
+    $arena.toJson(root)
+
   test ".json and .yaml give the same tree for the same data":
     let data = """{"a": 1, "b": {"c": [1, 2]}}"""
-    check contentToJson("x.json", data) == contentToJson("x.yaml", data)
+    check $contentToJson("x.json", data) == """{"a":1,"b":{"c":[1,2]}}"""
+    check $contentToJson("x.yaml", data) == """{"a":1,"b":{"c":[1,2]}}"""
+    check loaded("x.json", data) == """{"a":1,"b":{"c":[1,2]}}"""
+    check loaded("x.yaml", data) == """{"a":1,"b":{"c":[1,2]}}"""
 
   test "an empty .json file loads as an empty array, not a parse error":
     # The YAML path rendered an empty stream as [], and std/json raises on
     # empty input; a content file that loaded before must keep loading.
     check contentToJson("x.json", "") == newJArray()
     check contentToJson("x.json", "   \n ") == newJArray()
+    check loaded("x.json", "") == "[]"
+    check loaded("x.json", "   \n ") == "[]"
 
   test ".json takes the std/json path, .yaml still accepts YAML":
     # Unquoted keys are YAML, not JSON: proof the extension decides.
     check contentToJson("x.yaml", "a: 1")["a"].getInt == 1
+    check loaded("x.yaml", "a: 1") == """{"a":1}"""
     expect JsonParsingError:
       discard contentToJson("x.json", "a: 1")
+    expect JsonParsingError:
+      discard loadContent("x.json", "a: 1")
