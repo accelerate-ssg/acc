@@ -46,6 +46,16 @@ acc build ../another-site
 acc build --config staging.yaml
 ```
 
+## Manifest version
+
+`manifest_version: v1` is required: it says which format the file is written
+in, and `v1` is the one acc reads. A config without it, or with another value,
+does not load, and acc names the file and the supported version.
+
+A config from before acc 0.2, with a top-level `build:` list of plugins and no
+`workflows`, is no longer read either. Write its steps as a workflow, as in the
+example above.
+
 ## Directories
 
 A relative directory is below the site root, and an absolute one is used as

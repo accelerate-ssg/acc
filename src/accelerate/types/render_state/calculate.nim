@@ -23,7 +23,7 @@ proc calculate_render_state*( cfg: Config, steps: seq[Step], store: ContextStore
     # so far on every file, which is quadratic in the number of pages.
     result.add(
       store.calculate_render_state_items_for( file,
-        legacy_paths = cfg.legacyPaths, root_cache = root_cache,
+        root_cache = root_cache,
         output_name = output_namer( file ) )
     )
 

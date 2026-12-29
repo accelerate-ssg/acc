@@ -287,7 +287,6 @@ proc newRootItemCache*(): RootItemCache =
 proc calculate_render_state_items_for*(
   store: ContextStore,
   source_path: string,
-  legacy_paths: bool = false,
   root_cache: RootItemCache = nil,
   output_name: OutputNamer = default_output_name
 ): seq[RenderStateItem] =
@@ -372,23 +371,8 @@ proc calculate_render_state_items_for*(
 
         continue
 
-      var
+      let
         binding = segment.binding.get()
-        (found, entries) = source_entries(store.arena, frame, store.root, binding)
-
-      if not found and legacy_paths and not binding.scoped and
-          binding.filter.isNone and binding.selector.attribute.len == 0 and
-          binding.collection.len >= 2:
-        # Legacy grammar: `{a.b}` tried the context path a.b first and
-        # fell back to grouping collection `a` by attribute `b` — the
-        # spelling the new grammar writes as `{a[b]}`.
-        binding = Binding(
-          scoped: false,
-          collection: binding.collection[0 ..< ^1],
-          filter: none(Filter),
-          selector: Selector(
-            attribute: @[binding.collection[^1]], flatten: false),
-        )
         (found, entries) = source_entries(store.arena, frame, store.root, binding)
 
       if not found:
@@ -441,7 +425,6 @@ proc calculate_render_state_items_for*(
 proc calculate_render_state_items_for*(
   context: JsonNode,
   source_path: string,
-  legacy_paths: bool = false,
   output_name: OutputNamer = default_output_name
 ): seq[RenderStateItem] =
   ## JsonNode compatibility overload: loads the context into a transient
@@ -450,7 +433,7 @@ proc calculate_render_state_items_for*(
   var store = newContextStore()
   if not context.isNil:
     store.root = store.arena.fromJson(context)
-  store.calculate_render_state_items_for(source_path, legacy_paths,
+  store.calculate_render_state_items_for(source_path,
     output_name = output_name)
 
 when isMainModule:
