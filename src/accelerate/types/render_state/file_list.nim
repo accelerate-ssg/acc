@@ -158,7 +158,6 @@ proc init_file_list*( cfg: Config, steps: seq[ Step ], source_files: seq[ string
 
     result.add( file_path )
 
-  warn "[FILTERED FILE LIST]", $result
 
 
 
