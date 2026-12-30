@@ -90,7 +90,10 @@ suite "git_object_id":
   test "a shallow clone gives the same shas as the full repository":
     let shallow = getTempDir() / "acc_git_filter_shallow"
     removeDir(shallow)
-    discard run("git clone -q --depth 1 file://" & repo & " " & shallow)
+    # A file URL, so that --depth applies: file:///C:/... on Windows.
+    let url = when defined(windows): "file:///" & repo.replace('\\', '/')
+              else: "file://" & repo
+    discard run("git clone -q --depth 1 " & url & " " & shallow)
     check run("git -C " & shallow & " rev-parse --is-shallow-repository") == "true"
     let full_fonts = git_object_id("site/src/assets/fonts.css")
     let full_dir = git_object_id("site/src/assets")
