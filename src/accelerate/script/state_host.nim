@@ -22,7 +22,9 @@ proc value_of(arena: Arena, id: NodeId): StateValue =
   of nkArray: StateValue(kind: skArray, node: id.uint32)
   of nkObject: StateValue(kind: skObject, node: id.uint32)
 
-proc new_state_host*(ctx: ContextStore, writable = false): StateHost =
+proc new_state_host*(ctx: ContextStore, writable = false, script = ""): StateHost =
+  ## `script`: what a writable host's changes are made by, the origin of the
+  ## nodes they make.
   new result
   result.root = proc (): StateNode = ctx.root.uint32
   # A key that only scripts write is not there until one has, as in a build
@@ -41,4 +43,6 @@ proc new_state_host*(ctx: ContextStore, writable = false): StateHost =
     for key in ctx.arena.objKeys(NodeId(node)):
       if not is_hidden(node, key): result.add key
   if writable:
-    result.write = proc (changes: JsonNode) = ctx.applyScriptChanges(changes)
+    let origin = if script.len == 0: InvalidOriginId
+                 else: ctx.arena.registerOrigin(sfComputed, script)
+    result.write = proc (changes: JsonNode) = ctx.applyScriptChanges(changes, origin)

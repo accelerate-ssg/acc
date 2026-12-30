@@ -72,6 +72,13 @@ type
     ## the values that passed them, see value_tests.nim.
     value_tests*: ValueTests
 
+proc converted_from*(ctx: ContextStore, node: NodeId): NodeId =
+  ## The node whose value `node` was converted from, such as the Markdown
+  ## that `@markdown` replaced with this HTML, or InvalidNodeId. The arena's
+  ## `replacedNode`: the node the value took the place of when it was bound
+  ## over it under another origin. Records no access.
+  ctx.arena.replacedNode(node)
+
 proc newContextStore*(): ContextStore =
   new(result)
   result.arena = initArena()
@@ -372,7 +379,10 @@ template replacement(ctx: ContextStore, src: ptr Arena, sid: NodeId, adopt: stat
   else: ctx.arena.copySubtree(src[], sid)
 
 proc mergeFrom(ctx: ContextStore, id: NodeId, src: ptr Arena, sid: NodeId,
-               adopt: static bool): bool =
+               adopt: static bool): bool
+
+proc merge_in_place(ctx: ContextStore, id: NodeId, src: ptr Arena, sid: NodeId,
+                    adopt: static bool): bool =
   ## Reconcile the context node `id` with node `sid` of `src`, in place where
   ## possible. False when the caller has to rebind: the kind changed, an
   ## object's key sequence did, or an array shrank.
@@ -435,6 +445,17 @@ proc mergeFrom(ctx: ContextStore, id: NodeId, src: ptr Arena, sid: NodeId,
       let fresh = ctx.replacement(src, src[].children[s.childOffset + uint32(i)], adopt)
       ctx.arena.arrPush(id, fresh)
     true
+
+proc mergeFrom(ctx: ContextStore, id: NodeId, src: ptr Arena, sid: NodeId,
+               adopt: static bool): bool =
+  ## `merge_in_place`. A node of the context's own arena that replaced another,
+  ## as `@markdown`'s HTML replaces the Markdown, hands its origin to the node
+  ## that is kept in its place, so that what it was converted from can be read
+  ## from that one (`converted_from`). Setting an origin records nothing.
+  result = ctx.merge_in_place(id, src, sid, adopt)
+  when adopt:
+    if result and id != sid and ctx.arena.replacedNode(sid) != InvalidNodeId:
+      ctx.arena.setNodeOrigin(id, ctx.arena.getNodeOrigin(sid))
 
 proc mergePathFrom(ctx: ContextStore, keys: openArray[string], src: ptr Arena,
                    sid: NodeId, adopt: static bool) =
@@ -502,7 +523,8 @@ proc put_back*(ctx: ContextStore) =
   ctx.hidden.clear()
   ctx.sets_aside = false
 
-proc applyScriptChanges*(ctx: ContextStore, j: JsonNode) =
+proc applyScriptChanges*(ctx: ContextStore, j: JsonNode,
+                         origin = InvalidOriginId) =
   ## Merge mutations a script made to a materialized snapshot back into
   ## the store. Values are updated in place where the shape allows, so
   ## untouched subtrees keep their NodeIds; kind changes and shrunken
@@ -510,11 +532,18 @@ proc applyScriptChanges*(ctx: ContextStore, j: JsonNode) =
   ## how re-loading a shrunken content file has always behaved.
   if j == nil or j.kind != JObject:
     return
+  ##
+  ## The nodes it makes carry `origin`, when one is given: the script's own,
+  ## so that a value converted from one of them records what it replaced.
   proc apply() =
-    for key, val in j:
-      let child = ctx.arena.objGet(ctx.root, key)
-      if child == InvalidNodeId or not ctx.mergeNode(child, val):
-        ctx.arena.objSet(ctx.root, key, ctx.arena.fromJson(val))
+    if origin != InvalidOriginId: ctx.arena.pushOrigin(origin)
+    try:
+      for key, val in j:
+        let child = ctx.arena.objGet(ctx.root, key)
+        if child == InvalidNodeId or not ctx.mergeNode(child, val):
+          ctx.arena.objSet(ctx.root, key, ctx.arena.fromJson(val))
+    finally:
+      if origin != InvalidOriginId: ctx.arena.popOrigin()
     for key in j.keys: ctx.test_values([key])
   for key in j.keys:
     if key notin ctx.script_keys: ctx.script_keys.add(key)
@@ -533,7 +562,7 @@ proc applyScriptChanges*(ctx: ContextStore, j: JsonNode) =
 # ─── Cache ───────────────────────────────────────────────────────────
 
 const ContextCacheMagic = 0x41434343'u32  # "ACCC"
-const ContextCacheVersion = 5'u32
+const ContextCacheVersion* = 6'u32
 
 proc writeStr(s: Stream, v: string) =
   s.write(uint32(v.len))

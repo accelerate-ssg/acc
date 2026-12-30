@@ -80,7 +80,8 @@ proc runScriptStep(step: Step, state: State) =
       engine.close()
     try:
       let value = engine.run_script(resolvedPath, state.read_source(resolvedPath),
-                                    new_state_host(state.context, writable = true),
+                                    new_state_host(state.context, writable = true,
+                                                   script = scriptPath),
                                     state.commands)
       debug "Script result: ", $value
       # Otherwise `settle_context` finds these, when all scripts are done.
