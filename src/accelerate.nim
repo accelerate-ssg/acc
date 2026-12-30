@@ -19,10 +19,12 @@ import ./accelerate/change_set
 import ./accelerate/action/build
 import ./accelerate/action/internal_functions/yaml_loader
 import ./accelerate/plugins/[registry, mustache_engine, liquid_engine]
+import ./accelerate/types/content_overlaps
 
 export BuildFailure, BuildResult, build.failed
 export Config, Directories, OutputMode, SiteError
 export logger.LogLevel, LogEntry, LogHandler
+export ContentOverlap, ContentOverlaps, content_overlaps.describe, site_relative
 
 type
   SiteOptions* = object
@@ -167,3 +169,11 @@ proc is_own_file*(site: Site, path: string): bool =
   ## Whether a file watcher that reports this absolute path saw a build write
   ## its id next to the output directory, and not a change to the site.
   site.opened.config.is_build_id_event(path)
+
+proc content_overlaps*(site: Site): ContentOverlaps {.gcsafe.} =
+  ## The values in the site's context that more than one content file set,
+  ## and which file's value is used, as far as the context records it:
+  ## `docs/content.md` says what it cannot see. `acc dev` asks after each
+  ## build. A build never does, so it costs nothing unless asked.
+  let state = site.opened
+  {.cast(gcsafe).}: state.context.find_overlaps
