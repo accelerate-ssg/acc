@@ -44,6 +44,11 @@ suite "Loading only changed content":
     proc open(): Site = open_site(root)
     proc build(site: Site, changed: openArray[string], removed: openArray[string] = []): int {.discardable.} =
       ## How many content files it loaded.
+      # A file written in the clock tick the build starts in has its stamp
+      # for a time, and is loaded again by the next build, as one that may
+      # be newer. On Windows a tick is up to 16 ms, so wait one out: what was
+      # written before is then older than this build.
+      sleep(20)
       let built = accelerate.build(site, changed, removed)
       checkpoint built.message
       check not built.failed
