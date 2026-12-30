@@ -221,10 +221,15 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
       runWorkflow(state, childWorkflow, depth + 1)
 
   elif workflow.isLeaf:
-    # The files that get rendered, for a workflow that does that at all.
-    var page_globs: seq[Glob]
+    # The steps that render pages and the files they render. Only those are
+    # routed; @copy records its own routes.
+    var
+      page_steps: seq[Step]
+      page_globs: seq[Glob]
     for step in workflow.steps:
-      if step.module != "" and hasEngine(step.module): page_globs.add(sh.glob(step))
+      if step.module != "" and hasEngine(step.module):
+        page_steps.add(step)
+        page_globs.add(sh.glob(step))
 
     if workflow.works_on_pages: state.settle_context()
 
@@ -250,30 +255,11 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
     try:
       state.render_state =
         if page_globs.len == 0: @[]
-        else: calculate_render_state(state.config, workflow.steps, state.context, state.source_files)
+        else: calculate_render_state(state.config, page_steps, state.context, state.source_files)
     finally:
       state.context.untrack()
-    # Only a rendering step's pages are routes. A @copy or @yaml step has a
-    # render state too — the router names every file it is handed by the
-    # rule of the engine for its extension, or by the default one that makes
-    # `a.jpg` `a.html`, whichever step's glob pulled it in — but nothing writes
-    # those, so recording them filled the route table with pairs like
-    # (assets/images/a.jpg, assets/images/a.html). A site with a copy-only
-    # workflow makes that the normal case rather than an edge one.
-    #
-    # The phantoms were invisible to the page diff in render_filter, whose
-    # globs never match an asset, and a trap for anything whose glob does:
-    # the copy step's route-set diff reported 27 removals that had never
-    # existed on a site with 27 assets before this was understood.
-    #
-    # @copy records its own routes directly, so excluding them here loses
-    # nothing it needs.
-    var renders: Table[string, bool]  # by source file, which can have many pages
     for item in state.render_state:
-      if item.source_path notin renders:
-        renders[item.source_path] = page_globs.anyIt(item.source_path.matches(it))
-      if renders[item.source_path]:
-        state.routed_outputs.add((item.source_path, item.output_path))
+      state.routed_outputs.add((item.source_path, item.output_path))
 
     # Run steps
     for step in workflow.steps:

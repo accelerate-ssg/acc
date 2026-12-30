@@ -77,6 +77,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `copy_outputs` write the output.
 - `logger.nim` no longer marks itself `{.used.}`, so a module that imports
   the logger without logging is warned about.
+- A build no longer prints every routed file and output path as warnings
+  (`[FILTERED FILE LIST]`, `[CALCULATE_RENDER_STATE]`). The router is handed
+  only the files the template engines render, not those of `@copy` or
+  `@yaml` too; what a build writes and records is unchanged.
 
 ## [0.4.0] - 2026-12-29
 
