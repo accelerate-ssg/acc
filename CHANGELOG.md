@@ -121,6 +121,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`[FILTERED FILE LIST]`, `[CALCULATE_RENDER_STATE]`). The router is handed
   only the files the template engines render, not those of `@copy` or
   `@yaml` too; what a build writes and records is unchanged.
+- For contributors: `--deepcopy:on` and `-d:nimDebugDlOpen` are gone from the
+  build and test commands, since nothing uses `deepCopy` or loads a library;
+  `tasks/release.nims`, which the release workflow replaced, and three design
+  notes in the repository root are deleted. `LICENSE` now holds the GPL-3.0
+  text that `acc.nimble` declares, and `test/test_config.nim` runs on its own
+  instead of being included by the config module.
 
 ## [0.4.0] - 2026-12-29
 
@@ -584,3 +590,6 @@ audited against this line; the outcome:
 [0.2.6]: https://github.com/accelerate-ssg/acc/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/accelerate-ssg/acc/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/accelerate-ssg/acc/compare/v0.2.3...v0.2.4
+[0.2.3]: https://github.com/accelerate-ssg/acc/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/accelerate-ssg/acc/compare/v0.1.1...v0.2.2
+[0.1.1]: https://github.com/accelerate-ssg/acc/releases/tag/v0.1.1
