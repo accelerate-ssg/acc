@@ -224,3 +224,63 @@ suite "@markdown":
     expected["shop"]["list"]["md_b"] = %"<p><em>newer</em></p>\n"
     check site.built(["content/shop/list.yaml"], full = false) == expected
     check open_site(root).built(["content/shop.yaml"], full = false) == expected
+
+  test "two files over the same list, merged in place, add the HTML once":
+    configure(yaml_step & md_step)
+    content("shop.yaml", "list: {md_l: ['*a*']}\n")
+    content("shop/list.yaml", "md_l: ['*a*']\n")
+    check open_site(root).built == %*{"shop": {"list": {"md_l": ["*a*", "<p><em>a</em></p>\n"]}}}
+
+  test "a value the first step converted is left alone by a second it no longer matches":
+    configure(yaml_step &
+      "      - {module: '@markdown', path_contains: '', content_starts_with: '[//]:'}\n" &
+      "      - {module: '@markdown', path_contains: '', content_starts_with: '[//]: # (x)'}\n")
+    content("c.yaml", "flag: \"[//]: # (x)\\n*f*\"\n")
+    let site = open_site(root)
+    check site.built == %*{"c": {"flag": "<p><em>f</em></p>\n"}}
+    let arena = site.state.context.arena
+    let c = arena.objGet(site.state.context.root, "c")
+    check arena.originHistory(arena.objGet(c, "flag")).len == 2  # The file's, one step's.
+
+  test "a step after the pages, in a build that loads only changed content":
+    configure(yaml_step & md_step & "      - {module: '@liquid', glob: '**/*.liquid'}\n" & md_step)
+    content("a.yaml", "md_top: '# A'\nmd_list: ['*A*']\n")
+    write(root / "src/a.liquid", "{{ a.md_top }}")
+    let site = open_site(root)
+    proc expected(a: string): JsonNode =
+      let h = "<p><em>" & a & "</em></p>\n"
+      %*{"a": {"md_top": "<h1>" & a & "</h1>\n", "md_list": ["*" & a & "*", h, h, h]}}
+    check site.built == expected("A")
+    content("a.yaml", "md_top: '# C'\nmd_list: ['*C*']\n")
+    check site.built(["content/a.yaml"], full = false) == expected("C")
+    content("a.yaml", "md_top: '# D'\nmd_list: ['*D*']\n")
+    check open_site(root).built(["content/a.yaml"], full = false) == expected("D")
+
+  test "a workflow run on its own converts what it loads, and only that":
+    write(root / "acc.yaml", "manifest_version: v1\n" &
+      "directories: {src: src, content: content, destination: public, work: work, scripts: scripts}\n" &
+      "workflows:\n  - name: build\n    steps:\n" & yaml_step & md_step &
+      "  - name: again\n    steps:\n" & md_step)
+    content("c.yaml", "md_top: '# T'\nmd_l: ['*a*']\n")
+    let site = open_site(root)
+    let expected = %*{"c": {"md_top": "<h1>T</h1>\n", "md_l": ["*a*", "<p><em>a</em></p>\n"]}}
+    check site.built == expected
+    check not site.run_workflow("again").failed
+    check site.context == expected
+    check not site.run_workflow("build").failed
+    check site.context == expected
+
+  # Where a value is, as a path. Up to 0.x the step wrote through a path
+  # written as text, and read a key with a dot in it, or a list in a list, as
+  # some other path.
+
+  test "a value under a key with a dot in it is replaced where it is":
+    configure(yaml_step & md_step)
+    content("c.yaml", "\"a.b\": {md_x: '*x*'}\n")
+    check open_site(root).built == %*{"c": {"a.b": {"md_x": "<p><em>x</em></p>\n"}}}
+
+  test "a list in a list gets the HTML of its entries added to it":
+    configure(yaml_step & md_step)
+    content("c.yaml", "md_ll: [['*a*', '*b*']]\n")
+    check open_site(root).built == %*{"c": {
+      "md_ll": [["*a*", "*b*", "<p><em>a</em></p>\n", "<p><em>b</em></p>\n"]]}}

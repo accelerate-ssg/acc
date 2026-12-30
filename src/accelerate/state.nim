@@ -71,16 +71,11 @@ type
     ## None when that cannot be said, and everything has to be loaded.
     content_stamp*: Option[Time]
     ## Whether `@yaml` loaded only what changed in this build, and the keys of
-    ## the files it did load, which `@markdown` then has to convert.
+    ## the files it did load. The rest of the content is in the context as the
+    ## build that loaded it left it, with its Markdown converted.
     loads_changes_only*: bool
     loaded_keys*: seq[seq[string]]
-    ## The leaves `@yaml` loaded in this build that an `@markdown` step matches,
-    ## by dotted path, with their content as loaded. Complete while no step
-    ## that can write the context has run since the build started, and no
-    ## `@markdown` step has converted them; otherwise `@markdown` walks the
-    ## context.
-    markdown_sources*: OrderedTable[string, string]
-    markdown_sources_complete*: bool
+
     ## A command has run in this build, or a script that runs commands or
     ## writes files. Either may have written any of the site's files.
     command_ran*: bool
