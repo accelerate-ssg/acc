@@ -6,7 +6,8 @@ import ../../portable_path
 import ../../state as state_module
 import ../../config
 import arena_context_store
-import ./[step_helpers, key_stack, markdown_renderer]
+import ./[step_helpers, key_stack]
+
 import ../../page_context
 import ../../plugins/registry
 
@@ -227,7 +228,6 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
   var content: tuple[arena: Arena, root: NodeId]
   try:
     content = loadContent(absolute_path, state.read_source(absolute_path))
-    state.note_markdown_sources(content.arena, content.root, key)
   except IOError:
     fatal "Error reading file ", absolute_path
     raise
@@ -260,6 +260,9 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
   finally:
     state.context.arena.popOrigin()
     state.context.untrack()
+  # What it holds now, which a file that loaded before may share, is what the
+  # steps that declared a test on values find.
+  state.context.test_values(key)
 
 proc can_load_changes_only(state: State): bool =
   ## Whether the context holds the content as `@yaml` and `@markdown` left it,

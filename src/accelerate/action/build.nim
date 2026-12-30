@@ -16,7 +16,7 @@ import ../change_set
 import ../build_id
 import ../output
 import ./run_workflow
-import ./internal_functions/yaml_loader
+import ./internal_functions/[yaml_loader, markdown_renderer]
 import ../types/render_state/file_list
 import ../plugins/git_filter
 import ../render_filter
@@ -131,8 +131,6 @@ proc start(state: State) =
   state.tracked_scripts.clear()
   state.loads_changes_only = false
   state.loaded_keys = @[]
-  state.markdown_sources.clear()
-  state.markdown_sources_complete = true
   state.command_ran = false
   state.context_changed = false
   state.render_filter = RenderFilter()
@@ -148,6 +146,12 @@ proc finish_lists(state: State) =
   ## A page that was deleted and then produced by another step is there.
   state.removed_outputs.keepItIf(it notin state.written_outputs)
 
+proc declare_value_tests(state: State) =
+  ## The tests of the steps that work on values as they are stored, declared
+  ## anew for each build, on the context it works on.
+  state.context.value_tests.clear()
+  markdown_renderer.declare_tests(state)
+
 proc produce(state: State) =
   ## Run the workflows over every source file. Each workflow narrows that by
   ## its own step globs, so a step only ever sees what it asked for.
@@ -155,6 +159,7 @@ proc produce(state: State) =
   # Shas are resolved afresh each build; the arena keeps the previous ones
   # so only a changed sha counts as a write.
   reset_git_lookup( state.context, state.config.directories.root )
+  state.declare_value_tests()
 
   let
     build_dir = state.config.directories.build
@@ -342,6 +347,7 @@ proc run*(state: State, workflow_name: string): BuildResult =
     state.has_previous_build = false
     state.content_stamp = none(Time)
     state.looked_for_previous = true
+    state.declare_value_tests()
     runWorkflow(state, workflow)
     state.write_pages()
   except Exception as e:
