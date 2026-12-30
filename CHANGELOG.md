@@ -43,9 +43,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Behaviour change: `@markdown` converts two cases differently, both of
   which went wrong before. A value under a key with a dot in it,
   `"a.b": {intro-markdown: {text: …}}`, is converted where it is, instead of
-  at a new `a` → `b` path beside it. A list inside a list gets the HTML of
-  its entries added to it, instead of to a new key named after its path.
-  Everything else converts as before.
+  at a new `a` → `b` path beside it. A list inside a list has its entries
+  converted where they are, instead of getting their HTML at a new key named
+  after its path.
+- Behaviour change: `@markdown` replaces an entry of a list with its HTML,
+  as it does a key's value. A list used to keep its Markdown entries and get
+  their HTML added at the end, so `["# One", "*two*"]` became four entries;
+  it now becomes two. A template that read the HTML from the end of a list
+  reads it at the entry's own place.
+- Behaviour change: a value that one `@markdown` step converted is left
+  alone by every later `@markdown` step of the build, whatever its options,
+  instead of being tested and converted again. A value stored at the same
+  place afterwards, by loading the file again or by a script, is converted
+  as before.
+- The Markdown a value was converted from stays readable behind its HTML,
+  for a program that uses the library: `ContextStore.converted_from`. This
+  needs the arena_context_store release with `replacedNode`.
+- The context cache format is at version 6, as the arena's saved layout
+  changed and an old cache holds lists with HTML added. A cache written
+  before is ignored with a warning, and the next build builds everything.
 - `@yaml` tests each value for `@markdown` as it parses it, instead of
   walking everything at a file's key once the file is merged. It uses the
   visitor `loadJson` takes since arena_context_store 0.3.0. What is
