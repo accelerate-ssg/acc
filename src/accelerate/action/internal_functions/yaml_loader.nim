@@ -9,6 +9,7 @@ import arena_context_store
 import ./[step_helpers, key_stack]
 import ../../page_context
 import ../../plugins/registry
+import ../../types/value_tests
 
 # ─── Loading straight into an arena ─────────────────────────────────────
 #
@@ -97,17 +98,43 @@ proc add_value(b: var YamlBuild, node: NodeId, what: string) =
     b.levels[top].expect_key = true
   b.values.add(node)
 
-proc yamlToArena*(arena: var Arena, data: string): NodeId =
-  ## Parse YAML into a new subtree of the arena, from NimYAML's event stream,
-  ## and return its root: the tree NimYAML's `loadToJson` gave, and the same
-  ## exceptions for what that rejects. A stream of several documents,
-  ## or of none, is an array of them.
+type NoVisitor = object
+  ## The visitor the plain `yamlToArena` passes: every event is an empty
+  ## inline proc, so the calls compile away.
+
+proc enterKey(v: var NoVisitor, key: openArray[char]) {.inline.} = discard
+proc enterIndex(v: var NoVisitor, index: int) {.inline.} = discard
+proc leave(v: var NoVisitor) {.inline.} = discard
+proc scalar(v: var NoVisitor, arena: var Arena, node: NodeId) {.inline.} = discard
+proc aliased(v: var NoVisitor, arena: Arena, node: NodeId) {.inline.} = discard
+
+proc yamlToArena*[V](arena: var Arena, data: string, visitor: var V,
+                     documents: var int): NodeId =
+  ## `yamlToArena(arena, data)`, telling `visitor` about each value while the
+  ## stream is parsed, as the arena's `loadJson` does: `enterKey`,
+  ## `enterIndex`, `leave` and `scalar` at the same points, found at compile
+  ## time where this is called. The tree and node ids are the same.
+  ##
+  ## And one more, `aliased(v: var V, arena: Arena, node: NodeId)`, between
+  ## the `enter…` and the `leave` of an alias: the node it stands for, which
+  ## the visitor has seen at its anchor already, is at this path as well.
+  ##
+  ## The visitor sees each document's values at the paths they have in the
+  ## document. `documents` is how many there were: for any other number
+  ## than one the tree is an array of them, and the paths are not the ones
+  ## the visitor saw.
+  mixin enterKey, enterIndex, leave, scalar, aliased
   ##
   ## Three inputs gave `loadToJson` a tree with a nil or a cycle in it, which
   ## `fromJson` crashes on: an alias of an anchor that was never defined, an
   ## alias inside the container its anchor is on, and an alias of an anchor
   ## on a whole document that is a scalar (`constructJson` does not record
   ## that one). They raise YamlConstructionError here.
+  template entering() =
+    # A value starts: in a sequence, that is the next element. In a mapping
+    # it is the value of the key read last, entered at the key.
+    if b.levels.len > 0 and not b.levels[^1].map:
+      enterIndex(visitor, b.values.len - b.levels[^1].first)
   var
     parser: YamlParser
     b: YamlBuild
@@ -125,6 +152,7 @@ proc yamlToArena*(arena: var Arena, data: string): NodeId =
         docs.add(root)
         root = InvalidNodeId
       of yamlStartSeq, yamlStartMap:
+        entering()
         let properties =
           if event.kind == yamlStartSeq: event.seqProperties else: event.mapProperties
         b.levels.add(YamlLevel(map: event.kind == yamlStartMap, first: b.values.len,
@@ -148,11 +176,14 @@ proc yamlToArena*(arena: var Arena, data: string): NodeId =
         b.values.setLen(level.first)
         if level.anchor >= 0: b.targets[level.anchor] = node
         if b.levels.len == 0: root = node
-        else: b.add_value(node, "non-scalar as key not allowed in JSON")
+        else:
+          b.add_value(node, "non-scalar as key not allowed in JSON")
+          leave(visitor)
       of yamlScalar:
         let properties = event.scalarProperties
         if b.levels.len == 0:
           root = arena.scalar_node(event.scalarContent, properties.tag)
+          scalar(visitor, arena, root)
         elif b.levels[^1].map and b.levels[^1].expect_key:
           # Keys are taken as they are written, whatever their type.
           b.levels[^1].expect_key = false
@@ -160,10 +191,14 @@ proc yamlToArena*(arena: var Arena, data: string): NodeId =
           if properties.anchor != yAnchorNone:
             raise newException(YamlConstructionError,
                                "scalar keys may not have anchors in JSON")
+          enterKey(visitor, b.keys[^1])
         else:
+          entering()
           let node = arena.scalar_node(event.scalarContent, properties.tag)
+          scalar(visitor, arena, node)
           b.add_value(node, "")
           discard b.anchor(properties.anchor, node)
+          leave(visitor)
       of yamlAlias:
         let slot = b.anchors.getOrDefault(event.aliasTarget, -1)
         if slot < 0:
@@ -175,17 +210,31 @@ proc yamlToArena*(arena: var Arena, data: string): NodeId =
         if b.levels.len == 0:
           raise newException(YamlConstructionError, "alias as a whole document")
         # The same node twice: copying it out of this arena makes two.
+        entering()
         b.add_value(b.targets[slot], "cannot use alias node as key in JSON")
+        aliased(visitor, arena, b.targets[slot])
+        leave(visitor)
   except YamlStreamError as e:
     # As loadToJson does: what the parser raised, not its wrapper.
     if e.parent of YamlParserError: raise (ref YamlParserError)(e.parent)
     raise
+  documents = docs.len
   if docs.len == 1:
     docs[0]
   else:
     let all = arena.newArr(initialCap = docs.len)
     for doc in docs: arena.arrPush(all, doc)
     all
+
+proc yamlToArena*(arena: var Arena, data: string): NodeId =
+  ## Parse YAML into a new subtree of the arena, from NimYAML's event stream,
+  ## and return its root: the tree NimYAML's `loadToJson` gave, and the same
+  ## exceptions for what that rejects. A stream of several documents,
+  ## or of none, is an array of them.
+  var
+    visitor: NoVisitor
+    documents: int
+  arena.yamlToArena(data, visitor, documents)
 
 proc jsonToArena*(arena: var Arena, data: string): NodeId =
   ## JSON into an arena with the arena's JSON parser, and an empty or
@@ -208,6 +257,20 @@ proc loadContent*(path, data: string): tuple[arena: Arena, root: NodeId] =
   result.arena.tracking = nil
   result.root = result.arena.contentToArena(path, data)
 
+proc loadContent*(path, data: string, visitor: var LoadVisitor):
+    tuple[arena: Arena, root: NodeId] =
+  ## `loadContent`, with `visitor` testing the values as they are parsed.
+  result.arena = initArena()
+  result.arena.tracking = nil
+  if not path.toLowerAscii.endsWith(".json"):
+    var documents: int
+    result.root = result.arena.yamlToArena(data, visitor, documents)
+    if documents != 1: visitor.start_over(result.arena, result.root)
+  elif data.strip.len == 0:
+    result.root = result.arena.newArr(initialCap = 0)
+  else:
+    result.root = result.arena.loadJson(data, visitor)
+
 proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: string) =
   stack.mark()
   stack.add_file_path(relative_path)
@@ -224,9 +287,19 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
       "sets there instead. Rename the file or nest it under a directory."
   # The file is parsed into an arena of its own first, so one that does not
   # parse leaves the context as it was.
+  # The values are tested as they are parsed, if any step declared a test.
+  let testing = state.context.value_tests.any
+  var visitor: LoadVisitor
+  if testing:
+    var existing: bool
+    state.context.untracked:
+      existing = state.context.lookupPath(key) != InvalidNodeId
+    visitor = init_load_visitor(state.context.value_tests, key, existing)
   var content: tuple[arena: Arena, root: NodeId]
   try:
-    content = loadContent(absolute_path, state.read_source(absolute_path))
+    content =
+      if testing: loadContent(absolute_path, state.read_source(absolute_path), visitor)
+      else: loadContent(absolute_path, state.read_source(absolute_path))
   except IOError:
     fatal "Error reading file ", absolute_path
     raise
@@ -259,9 +332,12 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
   finally:
     state.context.arena.popOrigin()
     state.context.untrack()
-  # What it holds now, which a file that loaded before may share, is what the
-  # steps that declared a test on values find.
-  state.context.test_values(key)
+  # Only now that the file is merged are its values where the steps that
+  # declared a test find them.
+  if testing:
+    state.context.untracked:
+      visitor.record(content.arena, content.root, state.context.arena,
+                     state.context.root)
 
 proc can_load_changes_only(state: State): bool =
   ## Whether the context holds the content as `@yaml` and `@markdown` left it,
