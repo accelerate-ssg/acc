@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at a new `a` → `b` path beside it. A list inside a list gets the HTML of
   its entries added to it, instead of to a new key named after its path.
   Everything else converts as before.
+- Requires arena_context_store 0.3.0 and pitchfork 0.8.0. The arena's saved
+  layout changed, so a context cache written by an earlier acc is ignored
+  with a warning and the next build builds everything. Nothing else changes
+  for a site: what both removed, acc no longer used.
 
 ### Removed
 
