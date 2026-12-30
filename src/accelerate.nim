@@ -9,7 +9,7 @@
 ## Use it from one thread. Nothing here ends the process, prints, or changes
 ## its environment or working directory, unless `owns_process` is set.
 
-import std/[json, os, times, options]
+import std/[json, os, strutils, tables, times, options]
 
 import ./accelerate/logger
 import ./accelerate/config
@@ -176,4 +176,9 @@ proc content_overlaps*(site: Site): ContentOverlaps {.gcsafe.} =
   ## `docs/content.md` says what it cannot see. `acc dev` asks after each
   ## build. A build never does, so it costs nothing unless asked.
   let state = site.opened
-  {.cast(gcsafe).}: state.context.find_overlaps
+  {.cast(gcsafe).}:
+    var keys = initTable[string, seq[string]]()
+    for label in state.context.consumer_names:
+      if label.startsWith("@load "):
+        keys[label[6 .. ^1]] = state.loaded_key(label[6 .. ^1])
+    result = state.context.find_overlaps(keys)

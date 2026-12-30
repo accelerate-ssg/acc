@@ -2,13 +2,18 @@
 ## in a full build, in a process that continues from the cache, and after a
 ## build that loads only changed content, and what `acc dev` says about them.
 
-import std/[algorithm, json, os, sequtils, strutils, tempfiles, times, unittest]
+import std/[algorithm, importutils, json, os, sequtils, strutils, tempfiles, times, unittest]
 
+import arena_context_store
 import accelerate
+import accelerate/state as state_module
+import accelerate/types/context_store
 import accelerate/types/content_overlaps
 import acc/cli
 import acc/dev_server/overlaps
 import acc as command
+
+privateAccess(Site)
 
 const config_source = """
 manifest_version: v1
@@ -92,6 +97,104 @@ const
 proc shop(path: string): Found =
   (path, @["content/shop.yaml", "content/shop/list.yaml"], "content/shop/list.yaml")
 
+type Records = tuple[writers: seq[string], origin: string, replaced: seq[string],
+                     replaced_writers: seq[string]]
+
+proc records(site: Site, path: openArray[string]): Records =
+  ## What the arena holds for the value at a path: the loaders that wrote the
+  ## node itself, the file of its origin, the files of the values it replaced,
+  ## and the loaders that wrote the value it replaced.
+  let ctx = site.state.context
+  let root = site.directories.root
+  proc writers(node: NodeId): seq[string] =
+    for rec in ctx.arena.accesses:
+      let label = ctx.consumer_label(rec.consumerId)
+      if rec.kind == akWrite and rec.nodeId == node and rec.edge == NoEdge and
+         label.startsWith("@load "):
+        let file = label[6 .. ^1].site_relative(root)
+        if file notin result: result.add(file)
+  proc origin(node: NodeId): string =
+    let o = ctx.arena.getNodeOrigin(node)
+    if o != InvalidOriginId:
+      result = ctx.arena.getSourcePath(ctx.arena.getOrigin(o).sourceId).site_relative(root)
+  ctx.untracked:
+    let node = ctx.lookupPath(path)
+    result.writers = writers(node)
+    result.origin = origin(node)
+    var seen = @[node]
+    for value in ctx.arena.valueHistory(node):
+      if value in seen: continue
+      seen.add(value)
+      result.replaced.add(origin(value))
+      if result.replaced_writers.len == 0: result.replaced_writers = writers(value)
+
+proc edge_writers(site: Site, path: openArray[string]): seq[string] =
+  ## The loaders that wrote an edge of the mapping at a path, as file#edge.
+  let ctx = site.state.context
+  ctx.untracked:
+    let node = ctx.lookupPath(path)
+    for rec in ctx.arena.accesses:
+      let label = ctx.consumer_label(rec.consumerId)
+      if rec.kind == akWrite and rec.nodeId == node and rec.edge != NoEdge and
+         label.startsWith("@load "):
+        let entry = label[6 .. ^1].site_relative(site.directories.root) & "#" & $rec.edge
+        if entry notin result: result.add(entry)
+
+suite "What the arena records":
+  const
+    list = ["shop", "list"]
+    a = "content/a.yaml"
+    j = "content/a.json"
+    s = "content/shop.yaml"
+    l = "content/shop/list.yaml"
+
+  proc recorded(files: openArray[(string, string)], path: openArray[string],
+                flow: Flow): Records =
+    let site = in_flow(files, flow)
+    defer: removeDir(site.directories.root)
+    site.records(path)
+
+  test "a value merged over in place: both loaders wrote it, it has the earlier file's origin":
+    for flow in [full, from_cache]:
+      checkpoint $flow
+      check recorded(same_key, ["a", "title"], flow) == (@[j, a], j, @[], @[])
+      check recorded(nested_scalar, ["shop", "list", "title"], flow) == (@[s, l], s, @[], @[])
+      check recorded(as_long_list, ["shop", "list"], flow).writers == @[s]
+    # Both files are loaded again, into nodes that are then merged into these,
+    # and what their loaders wrote is cleared.
+    for flow in [earlier_changed, later_changed]:
+      checkpoint $flow
+      check recorded(same_key, ["a", "title"], flow) == (@[], j, @[], @[])
+      check recorded(nested_scalar, ["shop", "list", "title"], flow) == (@[], s, @[], @[])
+
+  test "a value replaced whole: the history names the earlier file's value":
+    for files in [@scalar_to_mapping, @other_keys, @shorter_list]:
+      for flow in [full, from_cache]:
+        checkpoint $flow
+        # The replaced value is retired, which is a write by the later loader.
+        check recorded(files, list, flow) == (@[l], l, @[s], @[s, l])
+      for flow in [earlier_changed, later_changed]:
+        checkpoint $flow
+        # What was replaced in this build, in nodes that nothing wrote.
+        check recorded(files, list, flow) == (@[], l, @[s], @[])
+
+  test "two files that add keys to one mapping: each wrote an edge of it":
+    for flow in [full, from_cache]:
+      let site = in_flow(added_keys, flow)
+      check site.edge_writers(["shop"]) == @[s & "#0", l & "#1"]
+      check site.records(["shop"]) == (@[s], s, @[], @[])
+      removeDir(site.directories.root)
+    for flow in [earlier_changed, later_changed]:
+      let site = in_flow(added_keys, flow)
+      check site.edge_writers(["shop"]).len == 0
+      removeDir(site.directories.root)
+
+  test "two files that give the same value: the later one wrote nothing":
+    for flow in [full, from_cache]:
+      check recorded(same_value, ["a", "title"], flow) == (@[j], j, @[], @[])
+    for flow in [earlier_changed, later_changed]:
+      check recorded(same_value, ["a", "title"], flow) == (@[], j, @[], @[])
+
 suite "Content files that set the same value":
   test "two files at one key, with different values":
     for flow in [full, from_cache]:
@@ -155,6 +258,20 @@ suite "Content files that set the same value":
     site.built(["content/a.yaml"])
     write(site.directories.root / "content/a.yaml", "title: three\n")
     site.built(["content/a.yaml"])
+    check site.found.len == 0
+
+  test "a file whose keys change, and a file added beside a directory, overlap with nothing":
+    let site = in_flow([("site.yaml", "name: a\n"), ("blog/first.yaml", "title: first\n")], full)
+    let root = site.directories.root
+    defer: removeDir(root)
+    write(root / "content/site.yaml", "name: a\ntagline: b\n")
+    site.built(["content/site.yaml"])
+    check site.found.len == 0
+    write(root / "content/blog.yaml", "title: blog\n")
+    site.built(["content/blog.yaml"])
+    check site.found.len == 0
+    write(root / "content/site.yaml", "name: [a]\n")
+    site.built(["content/site.yaml"])
     check site.found.len == 0
 
   test "what @markdown converts is no overlap, but what it converted can be":
