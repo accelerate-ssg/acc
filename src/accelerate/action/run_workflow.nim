@@ -141,7 +141,6 @@ proc runStep*(step: Step, state: State) =
   # push on top of this inside the step.
   discard state.context.track("@step " & stepLabel(step))
   try:
-
     let kind = step.stepKind
     case kind:
     of "module":

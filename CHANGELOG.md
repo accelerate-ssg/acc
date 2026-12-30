@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A static template named `index` below the root, like
   `src/posts/index.liquid`, gets the mapping entries of `posts`, but `index`,
   as `items`, ordered by key. They used to be empty.
+- Behaviour change: `@markdown` converts two cases differently, both of
+  which went wrong before. A value under a key with a dot in it,
+  `"a.b": {intro-markdown: {text: …}}`, is converted where it is, instead of
+  at a new `a` → `b` path beside it. A list inside a list gets the HTML of
+  its entries added to it, instead of to a new key named after its path.
+  Everything else converts as before.
 
 ### Removed
 
@@ -74,13 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `markdown_sources_complete`, with `note_markdown_sources`. A step declares
   a test on values instead (`ContextStore.value_tests`), and what stores a
   value runs it (`test_values`). `@markdown` no longer copies the context to
-  JSON to look for its values. Two cases come out differently: a value under
-  a key with a dot in it, `"a.b": {intro-markdown: {text: …}}`, is converted where it
-  is, instead of at a new `a` → `b` path beside it, and a list inside a list
-  gets the HTML of its entries added to it, instead of to a new key named
-  after its path. Everything else converts as before.
-- Dead code and files: an unfinished config reader
- that nimble installed
+  JSON to look for its values.
+- Dead code and files: an unfinished config reader that nimble installed
   with the library (`accelerate/types/config/file_v2.nim`), an empty module,
   a dangling `script_runners/` symlink, unused helpers in the config, logger
   and path modules, the file watcher's unused callback and `startWatching`,

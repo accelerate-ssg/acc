@@ -75,7 +75,6 @@ type
     ## build that loaded it left it, with its Markdown converted.
     loads_changes_only*: bool
     loaded_keys*: seq[seq[string]]
-
     ## A command has run in this build, or a script that runs commands or
     ## writes files. Either may have written any of the site's files.
     command_ran*: bool
