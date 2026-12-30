@@ -43,13 +43,17 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      # Only an exact key, so that what is restored was installed for these
+      # .nimble files alone. A cache restored from an older key keeps the
+      # packages that acc no longer requires, and nim c, unlike nimble build,
+      # takes any of them: of two of the same version, the one it lists
+      # first, as with the registry's markdown 0.8.8 beside the fork acc
+      # requires, which needs libpcre. v2 leaves the caches saved that way.
       - name: Cache Nimble
         uses: actions/cache@v6
         with:
           path: ~/.nimble
-          key: ${{ runner.os }}-${{ matrix.os }}-nimble-${{ hashFiles('**/*.nimble') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.os }}-nimble-
+          key: ${{ runner.os }}-${{ matrix.os }}-nimble-v2-${{ hashFiles('**/*.nimble') }}
 
       # setup-nim-action downloads a built compiler on Linux and Windows, but
       # on macOS it compiles one: 8 minutes on ARM and 18 on Intel. What it
@@ -88,6 +92,19 @@ jobs:
       - name: Install Nim dependencies (Linux, Windows)
         if: runner.os != 'macOS'
         run: nimble install -y --passC:-Wno-incompatible-pointer-types
+
+      # The tests compile with nim c, which picks a package from this
+      # directory by name and version alone.
+      - name: List the Nimble packages
+        shell: bash
+        run: |
+          ls "$HOME/.nimble/pkgs2" | tee packages.txt
+          duplicates=$(sed -E 's/-[0-9a-f]{40}$//' packages.txt | sort | uniq -d)
+          rm packages.txt
+          if [ -n "$duplicates" ]; then
+            echo "more than one package of the same name and version: $duplicates"
+            exit 1
+          fi
 
       - name: Build executable (Linux)
         if: runner.os == 'Linux'
