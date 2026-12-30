@@ -179,7 +179,18 @@ nimble -d:debug -p:src --threads:on --mm:orc run acc dev ../test_site
 ```
 
 `acc` is the binary to build and run, and `dev ../test_site` the arguments to
-it. The tests, and how to run them, are listed in `CLAUDE.md`.
+it. All the tests run with
+
+```bash
+test/run_all.sh
+```
+
+which compiles and runs each test file in turn, then checks what the library
+imports, and builds `test/smoke_site` too when `ACC` names a built binary
+(`ACC=./acc test/run_all.sh`). Options after it, such as `-p:` paths, are
+passed to every `nim` call. CI runs it on Linux, macOS and Windows, and a
+release waits for it. One file runs on its own with
+`nim c -r -p:src --threads:on --mm:orc <file>`, as listed in `CLAUDE.md`.
 
 ## Production build
 

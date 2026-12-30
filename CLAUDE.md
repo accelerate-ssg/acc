@@ -11,7 +11,12 @@ nimble -d:debug -p:src --threads:on --mm:orc run acc dev ../test_site
 # Production build
 nimble build -d:release -p:src --threads:on --mm:orc
 
-# Run tests (inline unit tests in source files)
+# Run every test below, test/imports.sh and, with ACC set to a built binary,
+# test/smoke_site.sh. Finds the files itself; options go to every nim call.
+# Prints a line per file and the output of each failure; exits 1 on any
+ACC=./acc test/run_all.sh
+
+# One test at a time (inline unit tests in source files)
 nim c -r -p:src --threads:on --mm:orc src/accelerate/types/render_state/file_router.nim
 nim c -r -p:src --threads:on --mm:orc src/accelerate/types/render_state/file_list.nim
 nim c -r -p:src --threads:on --mm:orc src/accelerate/page_context.nim
