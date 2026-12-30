@@ -1,4 +1,4 @@
-import std/[envvars, json, options, os, sets, strtabs, strutils, tables, times]
+import std/[envvars, options, os, sets, strtabs, tables, times]
 
 import ./config
 import ./run_command
@@ -200,15 +200,3 @@ proc read_source*(state: State, path: string): string =
 proc recheck_sources*(state: State) =
   ## Something may have changed the files that were read.
   for source in state.source_texts.mvalues: source.checked = false
-
-proc `{}=`*(state: State, keys: varargs[string], value: JsonNode) =
-  state.context.setAccPath(keys, value)
-
-proc `{}=`*(state: State, path: string, value: JsonNode) =
-  state{ path.split('.') } = value
-
-proc `{}`*(state: State, keys: varargs[string] ): JsonNode =
-  state.context.getPath(keys)
-
-proc `{}`*(state: State, path: string ): JsonNode =
-  state{ path.split('.') }
