@@ -477,7 +477,7 @@ proc run*(step: Step, state: State) =
         state.context.arena.clearTracking(
           state.context.consumer("@load " & content_dir / file))
 
-proc loaded_key(state: State, absolute_path: string): seq[string] =
+proc loaded_key*(state: State, absolute_path: string): seq[string] =
   ## The key a content file is loaded at, resolved the way run() loads it,
   ## including any configured context_path_prefix. Empty for a path outside
   ## the content directory.

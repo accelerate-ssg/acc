@@ -12,7 +12,7 @@
 ## files it loads again recorded (see yaml_loader.nim), so the first record is
 ## gone for those files until the next full build. They are given as `unseen`.
 
-import std/[strutils, tables]
+import std/[sequtils, strutils, tables]
 
 import arena_context_store
 import ./context_store
@@ -46,12 +46,16 @@ const load_prefix = "@load "
 proc add_once(files: var seq[string], file: string) {.inline.} =
   if file != "" and file notin files: files.add(file)
 
-proc find_overlaps*(ctx: ContextStore): ContentOverlaps =
+proc find_overlaps*(ctx: ContextStore, keys: Table[string, seq[string]]): ContentOverlaps =
   ## Every value in the context that more than one content file set, as far as
   ## the arena records it. Not one: two files adding different keys to one
   ## mapping, a value `@markdown` or a script wrote over a loaded one, the same
   ## file loaded again, and two files that give the same value. Records no
   ## access.
+  ##
+  ## `keys` has the key each file is loaded at. A file sets values at or below
+  ## it only: the mappings above, which it makes when nothing is there yet, are
+  ## the directories it is in, which a file of that name can set.
   {.cast(gcsafe).}: inc overlap_checks
   let arena = addr ctx.arena
 
@@ -104,43 +108,68 @@ proc find_overlaps*(ctx: ContextStore): ContentOverlaps =
     if o.format != sfYaml: return ""
     arena[].getSourcePath(o.sourceId)
 
-  proc check(node: NodeId, path: string) =
+  var segments: seq[string]
+
+  proc sets(file: string): bool =
+    ## Whether the value at `segments` is one the file sets.
+    if file == "": return false
+    let key = keys.getOrDefault(file)
+    if key.len == 0: return file notin keys
+    key.len <= segments.len and key == segments[0 ..< key.len]
+
+  proc path(): string =
+    for segment in segments:
+      if result != "" and not segment.startsWith("["): result.add('.')
+      result.add(segment)
+
+  proc check(node: NodeId) =
     if arena[].replacedNode(node) == InvalidNodeId and uint32(node) notin more:
       return
     # The oldest value first, so that the files come in the order they were
     # merged; the value there now is made by the last of them.
+    # Two nodes can name each other: `put_back` binds the old node back in
+    # place of the new one before it binds the new one over it again. Each is
+    # taken once.
     var chain: seq[NodeId]
-    for value in arena[].valueHistory(node): chain.add(value)
+    for value in arena[].valueHistory(node):
+      if value in chain: break
+      chain.add(value)
     var
       files, made_from: seq[string]
       winner = ""
     for i in countdown(chain.len - 1, 0):
-      let made = loaded_from(chain[i])
-      let wrote = writers(chain[i])
+      var made = loaded_from(chain[i])
+      if not sets(made): made = ""
+      var wrote = writers(chain[i])
+      wrote.keepItIf(sets(it))
       files.add_once(made)
       made_from.add_once(made)
       for file in wrote: files.add_once(file)
       if wrote.len > 0: winner = wrote[^1]
       elif made != "": winner = made
     if files.len > 1:
-      overlaps.add(ContentOverlap(path: path, files: files, winner: winner,
+      overlaps.add(ContentOverlap(path: path(), files: files, winner: winner,
                                    in_place: made_from.len < 2))
 
-  proc walk(node: NodeId, path: string) =
-    check(node, path)
+  proc walk(node: NodeId) =
+    check(node)
     case arena[].kind(node)
     of nkObject:
       for key, child in arena[].objPairs(node):
-        walk(child, if path == "": key else: path & "." & key)
+        segments.add(key)
+        walk(child)
+        segments.setLen(segments.len - 1)
     of nkArray:
       var i = 0
       for child in arena[].arrItems(node):
-        walk(child, path & "[" & $i & "]")
+        segments.add("[" & $i & "]")
+        walk(child)
+        segments.setLen(segments.len - 1)
         inc i
     else: discard
 
   ctx.untracked:
-    for key, child in arena[].objPairs(ctx.root): walk(child, key)
+    walk(ctx.root)
   result.overlaps = overlaps
 
 proc portable_file(path: string): string = path.replace('\\', '/')
