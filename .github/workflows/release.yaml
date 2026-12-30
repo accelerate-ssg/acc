@@ -29,6 +29,18 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
+      # Before the checkout: Git for Windows checks text files out with CRLF,
+      # which the tests' fixtures and expected output are not written with.
+      # The tests commit in scratch repositories, and most give git a name
+      # on the command line, but none should fail for want of one.
+      - name: Set up git for the tests
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+          git config --global user.name "acc tests"
+          git config --global user.email "tests@example.com"
+
       - uses: actions/checkout@v7
 
       - name: Cache Nimble
@@ -111,21 +123,10 @@ jobs:
             exit 1
           fi
 
-      - name: Test path and condition handling (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          for suite in src/accelerate/portable_path.nim src/accelerate/workflow_condition.nim \
-                       src/accelerate/page_context.nim test/render_paths.nim \
-                       test/path_router_spec.nim test/change_sets.nim \
-                       test/output_modes.nim test/build_ids.nim; do
-            nim c -r --hints:off -p:src --threads:on --mm:orc \
-              --passC:-Wno-incompatible-pointer-types --passL:-static "$suite"
-          done
-
-      # Without -d:release, so that a value the engine still holds when it is
-      # closed fails the run.
-      - name: Test the script engine
+      # Every test, the import check and the smoke site, without -d:release:
+      # a value the script engine still holds when it is closed fails the
+      # run there. A failure fails this job, so no release is made from it.
+      - name: Run the tests
         shell: bash
         run: |
           flags=()
@@ -134,23 +135,11 @@ jobs:
           fi
           if [ "${{ runner.os }}" = "Windows" ]; then
             flags+=(--passL:-static)
-          fi
-          nim c -r --hints:off -p:src --threads:on --mm:orc \
-            ${flags[@]+"${flags[@]}"} src/accelerate/script/engine.nim
-
-      - name: Check what the library imports
-        if: runner.os == 'Linux'
-        shell: bash
-        run: test/imports.sh
-
-      - name: Build the smoke site
-        shell: bash
-        run: |
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            test/smoke_site.sh ./acc.exe
+            export ACC=./acc.exe
           else
-            test/smoke_site.sh ./acc
+            export ACC=./acc
           fi
+          test/run_all.sh ${flags[@]+"${flags[@]}"}
 
       # Renamed before upload, not merely placed in a per-platform directory:
       # a GitHub release is a flat namespace, so three artifacts all called
@@ -173,7 +162,7 @@ jobs:
           name: ${{ matrix.artifact_name }}
           path: ./${{ matrix.artifact_name }}
 
-  # Any branch builds and smoke-tests, and its binaries can be downloaded
+  # Any branch builds and tests, and its binaries can be downloaded
   # from the run; only development and tags publish a release.
   create-release:
     needs: build
