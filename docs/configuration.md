@@ -317,15 +317,15 @@ error. An error in JavaScript is logged with its stack trace, and that
 includes a promise that is rejected and never handled:
 
 ```
-Error: unhandled exception: Script not found: /path/to/site/.acc/scripts/generate_feed.js [IOError]
+Build failed: Script not found: /path/to/site/.acc/scripts/generate_feed.js
 ```
 
 To run a program in another language, use a [command](#commands).
 
 ### Settings that are accepted but not used yet
 
-acc reads `depends_on` and `timeout` on a step, and `parallel` and
-`max_concurrent` on a workflow, so a config that sets them still loads.
+acc reads `arguments`, `depends_on` and `timeout` on a step, and `parallel`
+and `max_concurrent` on a workflow, so a config that sets them still loads.
 They have no effect yet: steps and workflows run one at a time, in the order
 they are listed, and are never timed out.
 
@@ -359,7 +359,10 @@ passes requests under a path on to another server; see
 ## Older configs
 
 A config with no `workflows` but a top-level `build:` list is the format from
-before acc 0.2. acc converts it when it loads: each entry becomes a workflow
-of its own, chained by a `build` workflow. Template file names in such a site
-are read with the old spelling, where `{pages.slug}` meant what
-`{pages[slug]}` means now. Write new sites in the format above.
+before acc 0.2. acc no longer reads it, and says so:
+
+```
+Invalid config /path/to/site/acc.yaml: this is a config from before acc 0.2, with a top-level 'build' list. acc no longer reads that format: declare 'workflows' and 'manifest_version: v1' instead
+```
+
+Write it in the format above.

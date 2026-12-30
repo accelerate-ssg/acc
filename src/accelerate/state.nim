@@ -42,8 +42,8 @@ type
     config*: Config
     render_state*: RenderState
     ## Candidate source files for this build, relative to the source directory.
-    ## Routing always runs over all of them; what actually renders is decided
-    ## by render_filter.
+    ## Routing runs over the files of the steps that render, filtered by each
+    ## step's globs; which of those pages render is decided by render_filter.
     source_files*: seq[string]
     current_step*: Step
     current_workflow*: Workflow
