@@ -57,7 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   place afterwards, by loading the file again or by a script, is converted
   as before.
 - The Markdown a value was converted from stays readable behind its HTML,
-  for a program that uses the library: `ContextStore.converted_from`. This
+  for a program that uses the library: `ContextStore.converted_from`, which
+  gives nothing for a value `@markdown` did not write. A script's changes
+  test only the values it wrote, so one it left is not converted again. This
   needs the arena_context_store release with `replacedNode`.
 - The context cache format is at version 6, as the arena's saved layout
   changed and an old cache holds lists with HTML added. A cache written

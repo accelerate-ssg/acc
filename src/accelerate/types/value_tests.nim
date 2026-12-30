@@ -7,8 +7,9 @@
 ##
 ## The `@yaml` loader tests each value as the parser creates it, with a
 ## `LoadVisitor`, and records the slots once the file is merged. A script's
-## changes are tested after they are stored, by walking what is at the path
-## they stored them at (`test_subtree`). A step that converted a value removes
+## changes are tested after they are stored: each value the merge wrote, and
+## each subtree it bound new, by walking what is at that path (`test_subtree`).
+## What a script left as it was is not tested again. A step that converted a value removes
 ## its slot from every list (`converted`), and does not test what it wrote.
 ##
 ## A slot is where a value is: its path from the root, and the node that was
