@@ -123,13 +123,13 @@ proc yamlToArena*[V](arena: var Arena, data: string, visitor: var V,
   ## document. `documents` is how many there were: for any other number
   ## than one the tree is an array of them, and the paths are not the ones
   ## the visitor saw.
-  mixin enterKey, enterIndex, leave, scalar, aliased
   ##
   ## Three inputs gave `loadToJson` a tree with a nil or a cycle in it, which
   ## `fromJson` crashes on: an alias of an anchor that was never defined, an
   ## alias inside the container its anchor is on, and an alias of an anchor
   ## on a whole document that is a scalar (`constructJson` does not record
   ## that one). They raise YamlConstructionError here.
+  mixin enterKey, enterIndex, leave, scalar, aliased
   template entering() =
     # A value starts: in a sequence, that is the next element. In a mapping
     # it is the value of the key read last, entered at the key.
