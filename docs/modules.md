@@ -135,8 +135,9 @@ whole file named `about-markdown.yaml` matches the default too, since every
 string in it has `.about-markdown.` in its path.
 
 The values it looks at are those stored in this build before it runs: what
-`@yaml` loaded and what `script:` steps wrote. Each is tested as it is stored,
-so the step does not search the context. A value that is not a string, such as
+`@yaml` loaded and what `script:` steps wrote. `@yaml` tests each value as it
+parses it, and what a script wrote is tested once the script has ended, so the
+step does not search the context. A value that is not a string, such as
 a number, is tested and converted as its text. A build that loads only the
 content that changed converts only that; the rest is in the context as an
 earlier build converted it. A workflow run on its own (`acc run`) converts
