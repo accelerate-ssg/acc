@@ -7,29 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Removed
-
-- Breaking: a config from before acc 0.2 no longer builds. acc used to convert
-  a top-level `build:` list of plugins into workflows, with the 0.1 directory
-  defaults, `content_root` and the old route grammar, where `{a.b}` in a
-  template name grouped collection `a` by `b` when there was no `a.b`. Such a
-  config is now an error that says what it is; write its steps as a workflow
-  and the grouping as `{a[b]}`. `acc init` no longer ignores an empty
-  `accelerate.json` left by acc 0.2.1 and earlier. For a program that uses
-  the library, `Config.legacyPaths` is gone, and `build` is no longer
-  removed from `genericConfig`.
-- The router no longer copies each page's `item`, `items` and parent out of
-  the context as JSON: a page carries the context nodes the engines already
-  rendered from, and `$parent` in a filter is read from the nodes of the
-  enclosing entries. What a page receives is unchanged. Routing a site whose
-  static templates take the whole context no longer copies it either.
-
 ### Changed
 
 - Breaking: `manifest_version: v1` is required in `acc.yaml`. A config
   without it, or with another value, is an error that names the file and the
   supported version.
-
 - The engine that renders a template names its output file, not the router.
   Both built-in engines drop their extension and keep what is left when it
   ends in an output extension, adding `.html` otherwise: `sitemap.xml.liquid`
@@ -61,6 +43,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Breaking: a config from before acc 0.2 no longer builds. acc used to convert
+  a top-level `build:` list of plugins into workflows, with the 0.1 directory
+  defaults, `content_root` and the old route grammar, where `{a.b}` in a
+  template name grouped collection `a` by `b` when there was no `a.b`. Such a
+  config is now an error that says what it is; write its steps as a workflow
+  and the grouping as `{a[b]}`. `acc init` no longer ignores an empty
+  `accelerate.json` left by acc 0.2.1 and earlier. For a program that uses
+  the library, `Config.legacyPaths` is gone, and `build` is no longer
+  removed from `genericConfig`.
+- The router no longer copies each page's `item`, `items` and parent out of
+  the context as JSON: a page carries the context nodes the engines already
+  rendered from, and `$parent` in a filter is read from the nodes of the
+  enclosing entries. What a page receives is unchanged. Routing a site whose
+  static templates take the whole context no longer copies it either.
 - Breaking for programs that `import accelerate`: the JsonNode entry points
   of the build context, left from before it was held in an arena, are gone.
   On `ContextStore`: `setPlainPath`, the `{}` and `{}=` operators, `$`, and
