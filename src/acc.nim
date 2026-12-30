@@ -67,7 +67,8 @@ proc finish(built: BuildResult) =
   if built.failed:
     fail("Build failed: " & built.message)
 
-proc build(site: Site, command: Command) =
+proc build*(site: Site, command: Command) =
+  ## `acc build`.
   # Taken before anything looks for changes, so that what is saved meanwhile
   # is found by the next build.
   let now = getTime()
