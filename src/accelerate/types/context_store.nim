@@ -10,7 +10,6 @@
 ## What stores values here also runs the tests that steps declared on them
 ## (`test_values`, value_tests.nim), so those steps are handed their values.
 
-
 import std/[algorithm, json, sequtils, sets, strutils, tables, streams, times, os, options]
 
 import ../logger
@@ -71,7 +70,6 @@ type
     ## The tests that steps such as `@markdown` declared for this build, and
     ## the values that passed them, see value_tests.nim.
     value_tests*: ValueTests
-
 
 proc newContextStore*(): ContextStore =
   new(result)
