@@ -20,3 +20,14 @@ proc load_file*(arena: var Arena, data, path: string): NodeId =
   arena.pushOrigin(origin)
   try: result = arena.copySubtree(content, root)
   finally: arena.popOrigin()
+
+proc read*(ctx: ContextStore, keys: openArray[string]): JsonNode =
+  ## A copy of what is at a plain key path, reading it as the active consumer:
+  ## null for a miss, a null, or a key below a scalar.
+  var node = ctx.root
+  for key in keys:
+    if ctx.arena.kind(node) != nkObject: return newJNull()
+    let child = ctx.arena.objGet(node, key)
+    if child == InvalidNodeId or ctx.arena.kind(child) == nkNull: return newJNull()
+    node = child
+  ctx.arena.toJson(node)

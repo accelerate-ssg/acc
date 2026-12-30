@@ -4,18 +4,14 @@
 ## (`mergePath`), so that unchanged nodes keep their ids. The arena records
 ## which consumer read and wrote which node, which is what answers what a
 ## changed file invalidates. Template engines and scripts read the arena
-## directly; JsonNode is left where values cross from older code: `@markdown`
-## (`setAccPath`, `getPath`), script write-back (`applyScriptChanges`) and
-## `toJson`.
+## directly; JsonNode is left where values cross from older code: script
+## write-back (`applyScriptChanges`) and `toJson`.
 ##
-## `setAccPath` is the State-level `{}=` from global_state: `key[i]` array
-## syntax, empty atoms skipped, arrays padded with nulls up to the index,
-## missing intermediates vivified. `getPath` mirrors the State-level `{}`:
-## plain keys only, any miss or null yields JNull, and a materialized copy,
-## never a live view.
+## What stores values here also runs the tests that steps declared on them
+## (`test_values`, value_tests.nim), so those steps are handed their values.
+
 
 import std/[algorithm, json, sequtils, sets, strutils, tables, streams, times, os, options]
-import regex
 
 import ../logger
 import arena_context_store
@@ -76,7 +72,6 @@ type
     ## the values that passed them, see value_tests.nim.
     value_tests*: ValueTests
 
-let path_regex = re2"^(.+)\[(\d*)\]$"
 
 proc newContextStore*(): ContextStore =
   new(result)
@@ -238,13 +233,6 @@ proc change_content_paths*(ctx: ContextStore): HashSet[uint32] =
     ctx.set_content_path(key, entry, "1")
     result.incl(ctx.arena.invalidatedBy(ctx.consumer(partial_label(key))))
 
-proc lenLike(ctx: ContextStore, id: NodeId): int =
-  ## JsonNode.len semantics: objects and arrays are counted, scalars are 0.
-  case ctx.arena.kind(id)
-  of nkObject: ctx.arena.objLen(id)
-  of nkArray: ctx.arena.arrLen(id)
-  else: 0
-
 proc bindPath*(ctx: ContextStore, keys: openArray[string], node: NodeId) =
   ## Bind an already-built arena subtree at a plain key path. Same
   ## traversal as std/json's `{}=`: plain keys, missing intermediates
@@ -280,64 +268,6 @@ proc unbindPath*(ctx: ContextStore, keys: openArray[string]) =
     return
   ctx.arena.retireSubtree(previous)
   discard ctx.arena.objDelete(target, keys[^1])
-
-proc setAccPath*(ctx: ContextStore, keys: openArray[string], value: JsonNode) =
-  ## Faithful port of the State-level `{}=` from global_state, including
-  ## its quirks: a bare `key[]` resolves the index against the length of
-  ## the node enclosing the array, and an indexed last key appends after
-  ## padding rather than assigning in place.
-  var node = ctx.root
-  var m: RegexMatch2
-  let last_key = keys.len - 1
-
-  for i in 0 .. last_key:
-    if keys[i] == "": continue
-
-    if keys[i].match(path_regex, m):
-      let key = keys[i][m.group(0)]
-      let idx = keys[i][m.group(1)]
-      let index = if idx != "": idx.parse_int else: ctx.lenLike(node)
-
-      var next = ctx.arena.objGet(node, key)
-      if next == InvalidNodeId:
-        notice "Didn't find key \"", key, "\" in the context, creating an array for it"
-        next = ctx.arena.newArr()
-        ctx.arena.objSet(node, key, next)
-      node = next
-
-      while ctx.lenLike(node) < index:
-        ctx.arena.arrPush(node, ctx.arena.newNull())
-
-      if i == last_key:
-        ctx.arena.arrPush(node, ctx.arena.fromJson(value))
-      else:
-        if index >= ctx.lenLike(node):
-          ctx.arena.arrPush(node, ctx.arena.newObj())
-
-      node = ctx.arena.arrGet(node, index)
-
-    else:
-      if i == last_key:
-        ctx.arena.objSet(node, keys[i], ctx.arena.fromJson(value))
-      else:
-        if ctx.arena.objGet(node, keys[i]) == InvalidNodeId:
-          ctx.arena.objSet(node, keys[i], ctx.arena.newObj())
-
-      node = ctx.arena.objGet(node, keys[i])
-
-proc getPath*(ctx: ContextStore, keys: openArray[string]): JsonNode =
-  ## Faithful port of the State-level `{}` read: plain keys, any miss,
-  ## non-object intermediate or null yields JNull. The result is a
-  ## materialized copy of the subtree, not a view into the arena.
-  var node = ctx.root
-  for key in keys:
-    if ctx.arena.kind(node) != nkObject:
-      return newJNull()
-    let child = ctx.arena.objGet(node, key)
-    if child == InvalidNodeId or ctx.arena.kind(child) == nkNull:
-      return newJNull()
-    node = child
-  ctx.arena.toJson(node)
 
 proc toJson*(ctx: ContextStore): JsonNode =
   ## Materialize the whole context as a JsonNode tree.
