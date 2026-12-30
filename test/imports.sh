@@ -24,7 +24,8 @@ modules() {
     cat "$work/log" >&2
     return 1
   fi
-  grep -oE '"[^"]+"' "$work/host_of_$1.dot" | tr -d '"' | sort -u
+  # They are paths, written with \ on Windows.
+  grep -oE '"[^"]+"' "$work/host_of_$1.dot" | tr -d '"' | tr '\\' / | sort -u
 }
 
 modules accelerate "$@" > "$work/accelerate"

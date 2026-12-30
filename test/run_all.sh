@@ -16,6 +16,8 @@
 # machine do not share the folders some tests give fixed names.
 set -uo pipefail
 
+# A relative ACC is the caller's, not the repository's.
+if [ -n "${ACC:-}" ] && [[ "$ACC" != /* && "$ACC" != [A-Za-z]:* ]]; then ACC="$PWD/$ACC"; fi
 cd "$(dirname "$0")/.."
 
 # Not tests, each with the reason.
@@ -30,15 +32,16 @@ case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*) windows=true ;;
 esac
 
-# A path as a program that is not bash reads it: C:/... on Windows.
+# A path as a program that is not bash reads it: C:/... on Windows, or
+# C:\... for what Windows itself reads, the temporary directory.
 native() {
-  if $windows; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+  if $windows; then cygpath "${2:--m}" "$1"; else printf '%s\n' "$1"; fi
 }
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/cache" "$work/log" "$work/tmp"
-tmp="$(native "$work/tmp")"
+tmp="$(native "$work/tmp" -w)"
 export TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp"
 exe=""
 if $windows; then exe=".exe"; fi
