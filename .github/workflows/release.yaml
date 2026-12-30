@@ -89,9 +89,27 @@ jobs:
         run: nimble install -y
 
       # gcc 14 and later reject the pointer casts in docopt's generated C.
+      # NimYAML's test suite holds symbolic links to directories, which nimble
+      # cannot copy or remove on Windows when git checks them out as links,
+      # so for this step git writes them as plain files there. The variables
+      # set it for the git commands nimble runs and nothing else.
       - name: Install Nim dependencies (Linux, Windows)
+        id: install
         if: runner.os != 'macOS'
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.symlinks
+          GIT_CONFIG_VALUE_0: ${{ runner.os == 'Windows' && 'false' || 'true' }}
         run: nimble install -y --passC:-Wno-incompatible-pointer-types
+
+      - name: Show what the install left (Windows)
+        if: failure() && steps.install.outcome == 'failure' && runner.os == 'Windows'
+        shell: bash
+        run: |
+          git config --show-origin --get-all core.symlinks || true
+          find "$HOME/.nimble/buildtemp" -maxdepth 5 -path '*yaml-test-suite*' \
+            -exec ls -lad {} + 2> /dev/null | head -40 || true
+          find "$HOME/.nimble/buildtemp" -type l 2> /dev/null | head -20 || true
 
       # The tests compile with nim c, which picks a package from this
       # directory by name and version alone.
