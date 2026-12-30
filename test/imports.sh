@@ -6,6 +6,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 work="$(mktemp -d)"
+# Written as C:/... on Windows, where the compiler is not an MSYS program.
+if command -v cygpath > /dev/null; then work="$(cygpath -m "$work")"; fi
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/cache"
 
