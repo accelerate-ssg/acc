@@ -34,8 +34,17 @@ const liquid = "      - {module: '@liquid', glob: '**/*.liquid'}\n"
 const mustache = "      - {module: '@mustache', glob: '**/*.mustache'}\n"
 const mark = "      - {module: '@postprocess', script: mark.js}\n"
 
+proc sh(command: string): string =
+  ## A command written for a shell, run by sh on every platform: acc starts
+  ## a command on Windows without one, and Git for Windows has sh.
+  "sh -c " & quoteShell(command)
+
+proc yaml(text: string): string =
+  ## `text` as a single-quoted YAML scalar.
+  "'" & text.replace("'", "''") & "'"
+
 proc command(text: string, more = ""): string =
-  "      - {command: \"" & text & "\"" & more & "}\n"
+  "      - {command: '" & text.replace("'", "''") & "'" & more & "}\n"
 
 suite "Writing pages":
   setup:
@@ -125,7 +134,7 @@ suite "Writing pages":
       check state.read_source(path) == "name: first\n"
 
     # Same size, another time.
-    run(Step(command: "printf 'name: third\\n' > content/site.yaml"))
+    run(Step(command: sh("printf 'name: third\\n' > content/site.yaml")))
     check state.read_source(path) == "name: third\n"
     # Same time, another size.
     setLastModificationTime(path, before)
@@ -157,14 +166,14 @@ suite "Writing pages":
       writeFile("scripts/mark.js", "export default page => page.selectFirst('p').setAttr('id', 'x')");
     """)
     let with_parts = liquid.replace("}", ", partial_directories: [src/parts]}")
-    let built = open(load & with_parts & command("echo new head > src/parts/head.liquid") &
+    let built = open(load & with_parts & command(sh("echo new head > src/parts/head.liquid")) &
       "      - {script: change.js}\n" & load & with_parts & mark).build()
     check not built.failed
     check page("index.html") == "<p id=\"x\">second new head\n</p>"
 
   test "a command finds the pages rendered before it, and can change them":
     let site = open(load & liquid &
-      command("cat public/index.html > seen.txt && echo '<p>changed</p>' > public/index.html") &
+      command(sh("cat public/index.html > seen.txt && echo '<p>changed</p>' > public/index.html")) &
       mark)
     let built = site.build()
     check not built.failed
@@ -194,10 +203,10 @@ workflows:
       - {module: '@liquid', glob: '**/*.liquid'}
   - name: after
     if: "-f public/index.html"
-    steps: [{command: "echo yes > after.txt"}]
+    steps: [{command: """ & yaml(sh("echo yes > after.txt")) & """}]
   - name: never
     if: "-f public/nothing.html"
-    steps: [{command: "echo yes > never.txt"}]
+    steps: [{command: """ & yaml(sh("echo yes > never.txt")) & """}]
 """
     check not open(config).build().failed
     check fileExists(root / "after.txt")

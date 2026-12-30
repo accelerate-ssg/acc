@@ -24,7 +24,7 @@ workflows:
         glob: "**/*.{yaml,json}"
       - module: "@markdown"
       - script: describe.js
-      - command: "echo $$SITE_NAME > from_command.txt"
+      - command: $2
   - name: render
     steps:
       - module: "@copy"
@@ -36,8 +36,17 @@ workflows:
   - name: production
     if: "$$SITE_NAME = beta"
     steps:
-      - command: "echo yes > only_beta.txt"
+      - command: $3
 """
+
+proc sh(command: string): string =
+  ## A command written for a shell, run by sh on every platform: acc starts
+  ## a command on Windows without one, and Git for Windows has sh.
+  "sh -c " & quoteShell(command)
+
+proc yaml(text: string): string =
+  ## `text` as a single-quoted YAML scalar.
+  "'" & text.replace("'", "''") & "'"
 
 proc shell(command: string) =
   let (output, code) = execCmdEx(command)
@@ -48,7 +57,8 @@ proc write(path, content: string) =
   writeFile(path, content)
 
 proc create_site(root, name: string) =
-  write(root / "acc.yaml", config_source % name)
+  write(root / "acc.yaml", config_source % [name,
+    yaml(sh("echo $SITE_NAME > from_command.txt")), yaml(sh("echo yes > only_beta.txt"))])
   write(root / "content/site.yaml", "name: " & name & "\nintro-markdown:\n  text: '*" & name & "*'\n")
   write(root / "content/posts.yaml", "- slug: one-" & name & "\n- slug: two-" & name & "\n")
   write(root / "src/index.liquid", "<p>{{ site.name }}</p>{{ site.intro-markdown.text }}" &
@@ -57,7 +67,7 @@ proc create_site(root, name: string) =
   write(root / "src/posts/{posts[slug]}.liquid", "<p>{{ item.slug }}</p>")
   write(root / "src/style.css", "/* " & name & " */")
   write(root / "scripts/describe.js", "context.described = context.site.name + ' ' + " &
-    "execOutput('echo $SITE_NAME').output.trim()")
+    "execOutput(" & $ %sh("echo $SITE_NAME") & ").output.trim()")
   write(root / "scripts/mark.js", "export default function (page) {" &
     "for (const p of page.select('p')) p.setAttr('class', context.site.name) }")
   shell("git -C " & root.quoteShell & " init -q")
@@ -294,7 +304,7 @@ suite "Two sites in one process":
   test "a site's own variables and directory":
     let site = open_site(a, SiteOptions(env: @{"SITE_NAME": "x", "EXTRA": "y"},
                                         working_directory: "scripts"))
-    write(a / "scripts/describe.js", "context.described = execOutput('echo $EXTRA').output")
+    write(a / "scripts/describe.js", "context.described = execOutput(" & $ %sh("echo $EXTRA") & ").output")
     site.build().passes
     check readFile(a / "scripts/from_command.txt").strip == "alpha"
     check "<i>y" in readFile(a / "public/index.html")
