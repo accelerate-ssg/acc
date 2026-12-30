@@ -48,12 +48,13 @@ jobs:
       # packages that acc no longer requires, and nim c, unlike nimble build,
       # takes any of them: of two of the same version, the one it lists
       # first, as with the registry's markdown 0.8.8 beside the fork acc
-      # requires, which needs libpcre. v2 leaves the caches saved that way.
+      # requires, which needs libpcre. v3 leaves the caches saved that way, and
+      # those that held installed copies of acc itself.
       - name: Cache Nimble
         uses: actions/cache@v6
         with:
           path: ~/.nimble
-          key: ${{ runner.os }}-${{ matrix.os }}-nimble-v2-${{ hashFiles('**/*.nimble') }}
+          key: ${{ runner.os }}-${{ matrix.os }}-nimble-v3-${{ hashFiles('**/*.nimble') }}
 
       # setup-nim-action downloads a built compiler on Linux and Windows, but
       # on macOS it compiles one: 8 minutes on ARM and 18 on Intel. What it
@@ -86,7 +87,7 @@ jobs:
 
       - name: Install Nim dependencies (macOS)
         if: runner.os == 'macOS'
-        run: nimble install -y
+        run: nimble install -y --depsOnly
 
       # gcc 14 and later reject the pointer casts in docopt's generated C.
       # NimYAML's test suite holds symbolic links to directories, which nimble
@@ -100,7 +101,7 @@ jobs:
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: core.symlinks
           GIT_CONFIG_VALUE_0: ${{ runner.os == 'Windows' && 'false' || 'true' }}
-        run: nimble install -y --passC:-Wno-incompatible-pointer-types
+        run: nimble install -y --depsOnly --passC:-Wno-incompatible-pointer-types
 
       - name: Show what the install left (Windows)
         if: failure() && steps.install.outcome == 'failure' && runner.os == 'Windows'
@@ -112,7 +113,10 @@ jobs:
           find "$HOME/.nimble/buildtemp" -type l 2> /dev/null | head -20 || true
 
       # The tests compile with nim c, which picks a package from this
-      # directory by name and version alone.
+      # directory by name and version alone. Only the dependencies are
+      # installed: an installed copy of acc would be cached with every
+      # commit's checksum, and a test importing a module that src no longer
+      # has would find it there instead of failing.
       - name: List the Nimble packages
         shell: bash
         run: |
