@@ -521,3 +521,36 @@ proc unload*(state: State, absolute_path: string) =
     state.context.unbindPath(key)
   finally:
     state.context.untrack()
+
+type LoadApartError* = object of CatchableError
+  file*: string  ## the file that could not be read or parsed
+
+var loads_apart*: int
+  ## How many files `load_apart` parsed, for the test that a build never does.
+
+proc load_apart*(state: State, files: openArray[string]): ContextStore =
+  ## These content files, given as absolute paths, loaded into a context of
+  ## their own as a full build loads them: in the order of their paths, at their
+  ## keys, each under its `@load` consumer and with an origin of its own. For
+  ## `acc dev`, which looks there for what files merged over each other. Reads
+  ## them from disk, and changes nothing of the state. Raises what parsing a
+  ## file raises.
+  let content_dir = state.config.directories.content
+  var ordered: seq[(string, string)]
+  for path in files: ordered.add((path.relative_to(content_dir).portable, path))
+  ordered.sort(system.cmp)
+  result = newContextStore()
+  for (_, path) in ordered:
+    {.cast(gcsafe).}: inc loads_apart
+    let key = state.loaded_key(path)
+    if key.len == 0: continue
+    var content: tuple[arena: Arena, root: NodeId]
+    try: content = loadContent(path, readFile(path))
+    except CatchableError as e:
+      raise (ref LoadApartError)(msg: e.msg, file: path)
+    discard result.track("@load " & path)
+    result.arena.pushOrigin(result.arena.registerOrigin(sfYaml, path))
+    try: result.mergePath(key, content.arena, content.root)
+    finally:
+      result.arena.popOrigin()
+      result.untrack()

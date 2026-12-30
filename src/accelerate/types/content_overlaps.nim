@@ -37,6 +37,8 @@ type
       ## Loaded files whose writes the arena no longer holds, because a build
       ## that loads only changed content loaded them again. A value one of them
       ## merged over in place cannot be seen.
+    problems*: seq[tuple[file, message: string]]
+      ## A file that could not be parsed again for `parse_unseen`, and why.
 
 var overlap_checks*: int
   ## How many times `find_overlaps` ran, for the test that a build never does.

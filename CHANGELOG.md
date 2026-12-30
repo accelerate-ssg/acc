@@ -16,10 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `acc dev` warns when more than one content file sets the same value, such
   as `shop.yaml` with a `list:` key and `shop/list.yaml`, naming the files
   and the one whose value is used. After a rebuild it warns about new ones
-  only and says which are gone. `acc build` does not look. Values that the
-  two files merge one by one are no longer seen once a rebuild has loaded one
-  of them again: see `docs/content.md`. For a program using the library,
-  `site.content_overlaps`.
+  only and says which are gone. `acc build` does not look. After a rebuild,
+  `acc dev` parses the files it loaded again a second time, on their own, to
+  see values that two of them merge one by one: see `docs/content.md`. For a
+  program using the library, `site.content_overlaps(parse_unseen)`.
 
 ### Changed
 

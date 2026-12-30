@@ -4,6 +4,7 @@ import ./config
 import ./run_command
 import ./types/render_state
 import ./types/context_store
+import ./types/content_overlaps
 export render_state
 export context_store
 
@@ -75,6 +76,12 @@ type
     ## build that loaded it left it, with its Markdown converted.
     loads_changes_only*: bool
     loaded_keys*: seq[seq[string]]
+    ## For `content_overlaps(parse_unseen = true)` only, which `acc dev` asks
+    ## and no build: the content files it parsed again whose records are still
+    ## cleared, and the overlaps found among them then. They have not been
+    ## loaded since, so they are still true.
+    parsed_apart*: HashSet[string]
+    overlaps_apart*: seq[ContentOverlap]
     ## A command has run in this build, or a script that runs commands or
     ## writes files. Either may have written any of the site's files.
     command_ran*: bool

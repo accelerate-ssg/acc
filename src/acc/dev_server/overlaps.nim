@@ -2,7 +2,7 @@
 ## overlap after the first build, and after a rebuild only those that are new
 ## and those that are gone, so an unchanged one is not repeated.
 
-import std/[sets, tables]
+import std/[sets, strutils, tables]
 
 import ../../accelerate
 
@@ -54,3 +54,10 @@ proc update*(report: var OverlapReport, found: ContentOverlaps,
       kept[text] = overlap
       result.add(OverlapMessage(warning: true, text: text))
   report.known = kept
+
+proc problem_message*(problem: tuple[file, message: string], root: string): string =
+  ## What to say about a file that could not be parsed again to look for the
+  ## values it merged over another file's: the build that loaded it worked.
+  "Could not parse " & problem.file.site_relative(root) &
+    " again to look for values that other content files set too: " &
+    problem.message.splitLines()[0]
