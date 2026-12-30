@@ -61,6 +61,7 @@ nim c -r -p:src --threads:on --mm:orc test/page_writes.nim
 nim c -r -p:src --threads:on --mm:orc test/commands.nim
 nim c -r -p:src --threads:on --mm:orc test/dev_forwards.nim
 nim c -r -p:src --threads:on --mm:orc test/markdown_values.nim
+nim c -r -p:src --threads:on --mm:orc test/content_overlaps.nim
 
 # Run template engine tests (from the pitchfork/ directory)
 nim c -r test/golden_liquid.nim

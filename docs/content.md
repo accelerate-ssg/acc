@@ -119,8 +119,9 @@ title: First post
 collection's directory free of anything that is not one of its entries.
 
 If `blog.yaml` also had a `first:` key, the directory would win and the
-file's value would be dropped without a warning. Do not give a directory the
-same name as a key in its sibling file.
+file's value would be dropped. A build says nothing about it; `acc dev` warns
+(see [Two files, one value](#two-files-one-value)). Do not give a directory
+the same name as a key in its sibling file.
 
 ## Load order
 
@@ -133,6 +134,44 @@ every platform builds the same context:
   `-` before `.`, so `b-x.yaml` comes before `b.yaml`.
 - Where two files load into the same key, the later one wins: `blog.yaml`
   loads before `blog/first.yaml`, which is why the directory wins above.
+
+## Two files, one value
+
+Two files can set the same value: `posts.yaml` and `posts.json`, which both
+load at `posts`, or `shop.yaml` with a `list:` key and `shop/list.yaml`. The
+later one in the [load order](#load-order) wins, and the other's value is
+dropped. Where the later file has a value of another kind, or a mapping
+with other keys or the same keys in another order, or a shorter list, it replaces the earlier one's whole value
+there; otherwise the two are merged value by value, and the later file's
+values win where both have one.
+
+`acc build` says nothing about it. `acc dev` warns about each value after its
+first build:
+
+```
+content/shop.yaml and content/shop/list.yaml both set shop.list.title; the value from content/shop/list.yaml is used
+```
+
+After a rebuild it warns only about those that are new, and says which are
+gone:
+
+```
+content/shop.yaml and content/shop/list.yaml no longer both set shop.list
+```
+
+It is not a warning when two files add different keys to one mapping, as
+`blog.yaml` and `blog/first.yaml` do above, nor when `@markdown` or a script
+writes over a loaded value.
+
+What it cannot see:
+
+- Two files that give the same value. Nothing is lost, so nothing is said.
+- Values merged value by value, once a rebuild has loaded one of their files
+  again. A rebuild that loads a file loads every file that shares its key,
+  and then no longer knows which of them wrote a value that both have. Such
+  an overlap is not said to be gone, and a new one of this kind is not seen,
+  until `acc dev` is started again. A value that the later file replaced
+  whole, of another kind or with other keys, is seen in every build.
 
 ## Names to avoid
 

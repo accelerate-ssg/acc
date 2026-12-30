@@ -62,6 +62,7 @@ These are for programs that do more of what the command does:
 | `site.previous_build`, `site.cache_problem` | When the build in the cache was made, if it can be continued from, and if there is one that cannot, why. |
 | `site.config`, `site.directories`, `site.context` | The config, its directories as absolute paths, and a copy of the site's state as JSON. |
 | `site.loaded_content`, `site.is_own_file(path)` | The content files the site holds, and whether a path is the [build id](builds.md#one-cache-one-output-directory), for a host that finds changes itself. |
+| `site.content_overlaps` | The values that more than one content file set, the files and which one's value is used, as far as the context records it ([Two files, one value](content.md#two-files-one-value)). `acc dev` asks after each build; a build never does, so it costs nothing unless asked. |
 
 ### Options
 
