@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at a new `a` → `b` path beside it. A list inside a list gets the HTML of
   its entries added to it, instead of to a new key named after its path.
   Everything else converts as before.
+- `@yaml` tests each value for `@markdown` as it parses it, instead of
+  walking everything at a file's key once the file is merged. It uses the
+  visitor `loadJson` takes since arena_context_store 0.3.0. What is
+  converted is unchanged.
 - Requires arena_context_store 0.3.0 and pitchfork 0.8.0. The arena's saved
   layout changed, so a context cache written by an earlier acc is ignored
   with a warning and the next build builds everything. Nothing else changes
