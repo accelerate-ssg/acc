@@ -23,7 +23,7 @@ than those [every step takes](configuration.md#steps), such as `comment` and
 An unknown module name fails the step, and with it the build:
 
 ```
-Error: unhandled exception: Unknown module: @yml [ValueError]
+Build failed: Unknown module: @yml
 ```
 
 Globs follow the usual rules: `*` matches within one directory, `**` across
