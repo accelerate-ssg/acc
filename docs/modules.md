@@ -88,9 +88,11 @@ file that does not parse stops the build.
 
 ## @markdown
 
-Walks everything in the context so far and replaces each matching string with
-the HTML its Markdown produces. It changes values in place, so a template
-reads the HTML at the same key the Markdown was loaded at.
+Replaces each matching value with the HTML its Markdown produces. It changes
+values in place, so a template reads the HTML at the same key the Markdown was
+loaded at. An entry of a list is the exception: it stays as it is, and its
+HTML is added at the end of the list, so `[ "# One", "*two*" ]` becomes the
+two strings followed by their two HTML versions.
 
 ```yaml
 - module: "@yaml"
@@ -132,7 +134,19 @@ without a dot after it. `path_contains: "-markdown"` converts it as well. A
 whole file named `about-markdown.yaml` matches the default too, since every
 string in it has `.about-markdown.` in its path.
 
+The values it looks at are those stored in this build before it runs: what
+`@yaml` loaded and what `script:` steps wrote. Each is tested as it is stored,
+so the step does not search the context. A value that is not a string, such as
+a number, is tested and converted as its text. A build that loads only the
+content that changed converts only that; the rest is in the context as an
+earlier build converted it. A workflow run on its own (`acc run`) converts
+only what it loads itself.
+
+A second `@markdown` step tests the values again as they are when it runs,
+the HTML of the first one included, and adds to a list again.
+
 Run `@markdown` after the `@yaml` step that loads the content.
+
 
 ## @liquid and @mustache
 
