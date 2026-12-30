@@ -72,7 +72,7 @@ report() {  # name, status, log
   if [ "$status" -eq 0 ]; then
     printf 'passed  %s%s\n' "$name" "$count"
   else
-    printf 'FAILED  %s%s\n' "$name" "$count"
+    printf 'FAILED  %s%s, exit code %s\n' "$name" "$count" "$status"
     sed 's/^/    /' "$log"
     failed+=("$name")
   fi
