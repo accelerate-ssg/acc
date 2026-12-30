@@ -20,6 +20,9 @@ import regex
 import ../logger
 import arena_context_store
 import ./render_state/content_lookup
+import ./value_tests
+
+export value_tests
 
 type
   GitLookup* = object
@@ -69,6 +72,9 @@ type
     ## Top-level keys that only the scripts of the last build wrote, which those
     ## of this one are not to find.
     hidden*: HashSet[string]
+    ## The tests that steps such as `@markdown` declared for this build, and
+    ## the values that passed them, see value_tests.nim.
+    value_tests*: ValueTests
 
 let path_regex = re2"^(.+)\[(\d*)\]$"
 
@@ -396,6 +402,20 @@ proc lookupPath*(ctx: ContextStore, keys: openArray[string]): NodeId =
     if result == InvalidNodeId:
       return InvalidNodeId
 
+proc test_values*(ctx: ContextStore, segments: seq[Segment]) =
+  ## Run the declared tests on what is stored at a path now. Whatever stores
+  ## values calls this after it has, for the path it stored them at.
+  if not ctx.value_tests.any: return
+  ctx.untracked:
+    let node = ctx.arena.resolve(ctx.root, segments).node
+    if node != InvalidNodeId:
+      ctx.value_tests.test_subtree(ctx.arena, segments, node)
+
+proc test_values*(ctx: ContextStore, keys: openArray[string]) =
+  var segments: seq[Segment]
+  for key in keys: segments.add(key_segment(key))
+  ctx.test_values(segments)
+
 # ─── Reconciling with another tree in arena form ─────────────────────
 #
 # The subtree the context is compared with is read from an arena, straight
@@ -545,6 +565,9 @@ proc put_back*(ctx: ContextStore) =
     if before == InvalidNodeId: ctx.arena.objSet(parent, keys[^1], now)
     else: ctx.mergePathFrom(keys, addr ctx.arena, now, adopt = true)
   for key in ctx.hidden: ctx.unbindPath([key])
+  # The values were tested in the nodes this build made, which are bound no
+  # longer where they were merged into the old ones.
+  for keys in ctx.aside.keys: ctx.test_values(keys)
   ctx.aside.clear()
   ctx.hidden.clear()
   ctx.sets_aside = false
@@ -562,6 +585,7 @@ proc applyScriptChanges*(ctx: ContextStore, j: JsonNode) =
       let child = ctx.arena.objGet(ctx.root, key)
       if child == InvalidNodeId or not ctx.mergeNode(child, val):
         ctx.arena.objSet(ctx.root, key, ctx.arena.fromJson(val))
+    for key in j.keys: ctx.test_values([key])
   for key in j.keys:
     if key notin ctx.script_keys: ctx.script_keys.add(key)
   if not ctx.sets_aside:
