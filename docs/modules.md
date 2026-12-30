@@ -90,9 +90,12 @@ file that does not parse stops the build.
 
 Replaces each matching value with the HTML its Markdown produces. It changes
 values in place, so a template reads the HTML at the same key the Markdown was
-loaded at. An entry of a list is the exception: it stays as it is, and its
-HTML is added at the end of the list, so `[ "# One", "*two*" ]` becomes the
-two strings followed by their two HTML versions.
+loaded at. An entry of a list is replaced where it is too, so
+`[ "# One", "*two*" ]` becomes the two HTML versions, in the same order.
+
+The Markdown is not lost: the HTML keeps the value it replaced, and a program
+that uses acc as a library reads it with `converted_from` on the build
+context, a `ContextStore`. Templates see the HTML only.
 
 ```yaml
 - module: "@yaml"
@@ -143,8 +146,10 @@ content that changed converts only that; the rest is in the context as an
 earlier build converted it. A workflow run on its own (`acc run`) converts
 only what it loads itself.
 
-A second `@markdown` step tests the values again as they are when it runs,
-the HTML of the first one included, and adds to a list again.
+A value that a `@markdown` step has converted is left alone by every later
+`@markdown` step of the build, whatever its options. A value stored at the
+same place afterwards, by `@yaml` loading the file again or by a script, is
+tested like any other and converted again.
 
 Run `@markdown` after the `@yaml` step that loads the content.
 
