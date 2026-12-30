@@ -48,6 +48,7 @@ nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/build_ids.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/page_writes.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/commands.nim
 nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/dev_forwards.nim
+nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/markdown_values.nim
 
 # Run template engine tests (from the pitchfork/ directory)
 nim c -r -p:src src/liquid_lib.nim
