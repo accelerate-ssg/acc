@@ -37,6 +37,9 @@ for line in lines(frozen_file):
   let entry = parseJson(line)
   frozen[entry["key"].getStr] = entry["value"].getStr
 
+var undigested: Table[string, string]
+  ## The text behind each digest `short` gave, to print one that differs.
+
 proc matches_frozen(key, value: string): bool =
   ## Whether `value` is what was frozen for `key`. When it is not, what
   ## differs is printed, field by field where both are JSON objects.
@@ -54,6 +57,8 @@ proc matches_frozen(key, value: string): bool =
         if after == nil or $after != $before:
           echo "    ", key, " ", field, "\n      frozen: ", before,
                "\n      actual: ", after
+          if after != nil and after.kind == JString and after.getStr in undigested:
+            echo "      actual, undigested: ", undigested[after.getStr]
       for field, after in now:
         if field notin was: echo "    ", key, " ", field, " not frozen: ", after
       return
@@ -251,8 +256,10 @@ proc fnv(text: string): string =
 
 proc local(label, dir: string): string =
   ## A label without the temporary directory, which differs between machines,
-  ## and is followed by \\ on Windows.
-  label.replace(dir & "/", "").replace(dir & DirSep, "")
+  ## and is followed by \ on Windows.
+  result = label.replace(dir & "/", "").replace(dir & DirSep, "")
+  # The file's own path as well, as the frozen text has it.
+  when defined(windows): result = result.replace('\\', '/')
 
 proc paths(ctx: ContextStore): Table[NodeId, string] =
   ## Every node reachable from the root, or from the detached objects, by its
@@ -320,7 +327,9 @@ proc origins_text(ctx: ContextStore, dir: string): string =
 
 proc short(text: string): string =
   ## The text itself, or a digest of it when it is too long to read.
-  if text.len <= 300: text else: "fnv " & fnv(text)
+  if text.len <= 300: return text
+  result = "fnv " & fnv(text)
+  undigested[result] = text
 
 proc state_text(ctx: ContextStore, dir: string): JsonNode =
   ## What a build can see of the context, other than reads: the tree, the
