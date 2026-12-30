@@ -3,6 +3,12 @@
 ## the build (`declare_tests`), and whatever stores values into the context
 ## runs the test on them (see types/value_tests.nim). The step takes the
 ## list that leaves.
+##
+## Each value is replaced where it is, an entry of a list as a key's value,
+## and its slot is removed from every list, so that no later `@markdown`
+## step of the build converts it again. The HTML is bound over the value it
+## replaced, which its origin keeps: `ContextStore.converted_from` gives the
+## Markdown back.
 
 import std/[json, strutils]
 import ../../state as state_module
