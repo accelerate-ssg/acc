@@ -495,7 +495,8 @@ proc put_back*(ctx: ContextStore) =
   for key in ctx.hidden: ctx.unbindPath([key])
   # The values were tested in the nodes this build made, which are bound no
   # longer where they were merged into the old ones.
-  for keys in ctx.aside.keys: ctx.test_values(keys)
+  ctx.untracked:
+    ctx.value_tests.refresh_slots(ctx.arena, ctx.root, toSeq(ctx.aside.keys))
   ctx.aside.clear()
   ctx.hidden.clear()
   ctx.sets_aside = false
