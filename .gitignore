@@ -1,33 +1,32 @@
 nimbledeps
-nimpledeps
 node_modules
 
 # Build/dev artifacts
 nimble.develop
 accelerate.json
-*.out
-nimble.develop
 
 # Scratch/test files
 test_script.js
 
-# Ignore non-source files in src/ by default
+# A test compiled in place is a binary without an extension, next to its
+# source. Everything with an extension is kept, so a new fixture or script is
+# never left out, whatever kind it is.
 src/**
 !src/**/
-!src/**/*.nim
-!src/**/*.cfg
-!src/**/*.txt
-!src/**/*.html
-!src/**/*.js
-
-# Ignore non-source files in test/ by default
+!src/**/*.*
 test/**
 !test/**/
-!test/**/*.nim
-!test/**/*.cfg
-!test/**/*.txt
-!test/**/*.html
-!test/**/*.js
+!test/**/*.*
+
+# A fixture site is kept whole; its own .gitignore leaves out what a build
+# writes there.
+!test/smoke_site/**
+
+# Compiler output, wherever it lands; after the rules above, which would keep
+# it for having an extension.
+*.out
+*.exe
+*.dSYM/
 
 # macOS
 .DS_Store
@@ -36,11 +35,3 @@ test/**
 # makes with -o: (nim c -o:acc-native, -o:acc-lg, ...)
 /acc
 /acc-*
-
-# Compiled test binaries
-test/render_paths
-test/test_cli
-test/context_store
-test/arena_loading
-test/change_sets
-test/path_router_spec
