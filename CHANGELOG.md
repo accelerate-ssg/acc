@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Behaviour change: content files are loaded in sorted order of their path
+  instead of the order the filesystem lists them, so a build gives the same
+  result on every platform. A template that loops over a directory of
+  content files may see its entries in another order than before on the
+  same machine.
 - Breaking: `manifest_version: v1` is required in `acc.yaml`. A config
   without it, or with another value, is an error that names the file and the
   supported version.

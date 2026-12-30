@@ -432,12 +432,18 @@ proc run*(step: Step, state: State) =
     keys: seq[seq[string]]
   for native in walk_dir_rec(content_dir, relative = true):
     let file = native.portable
-    if file.matches(glob):
-      files.add(file)
-      stack.mark()
-      stack.add_file_path(file)
-      keys.add(stack.atoms)
-      stack.clear()
+    if file.matches(glob): files.add(file)
+  # Loaded in the order of their paths, written with / and compared byte by
+  # byte, not in the order the filesystem lists them, so that every platform
+  # builds the same context. The order decides the order of a directory's
+  # entries in the context, and which file's values are merged last where
+  # two share a key: `a.yaml` comes before `a/b.yaml`, whose values win.
+  files.sort(system.cmp[string])
+  for file in files:
+    stack.mark()
+    stack.add_file_path(file)
+    keys.add(stack.atoms)
+    stack.clear()
 
   state.loads_changes_only = state.can_load_changes_only
   var selected, for_scripts: HashSet[int]

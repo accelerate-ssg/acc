@@ -66,8 +66,8 @@ content/services/training.yaml
 
 A template can produce a page for each file; see
 [routing](routing.md#collections). Looping over a mapping in Liquid gives
-name and value pairs rather than the values, in the order the directory
-lists the files rather than by name:
+name and value pairs rather than the values, in the order the files load
+in (see [Load order](#load-order)):
 
 ```liquid
 {% for service in services %}
@@ -121,6 +121,18 @@ collection's directory free of anything that is not one of its entries.
 If `blog.yaml` also had a `first:` key, the directory would win and the
 file's value would be dropped without a warning. Do not give a directory the
 same name as a key in its sibling file.
+
+## Load order
+
+Content files load in the order of their paths inside `content`, written
+with `/` and compared byte by byte, whatever the platform or locale. So
+every platform builds the same context:
+
+- A directory's entries are in that order: `services/consulting.yaml`
+  before `services/training.yaml`. Capitals come before lower case, and
+  `-` before `.`, so `b-x.yaml` comes before `b.yaml`.
+- Where two files load into the same key, the later one wins: `blog.yaml`
+  loads before `blog/first.yaml`, which is why the directory wins above.
 
 ## Names to avoid
 
