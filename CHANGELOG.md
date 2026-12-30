@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `test/run_all.sh` runs every test, the library's import check and, given a
+  binary in `ACC`, the smoke site, and says which failed. New test files are
+  found without editing it. CI runs it on Linux, macOS (ARM and Intel) and
+  Windows, and a release is made only when it passes everywhere.
+
 ### Changed
 
 - Breaking: `manifest_version: v1` is required in `acc.yaml`. A config
