@@ -1,7 +1,3 @@
-import sequtils
-import sugar
-
-import ../../logger
 import ../../config
 import ../render_state
 import ../context_store
@@ -23,4 +19,3 @@ proc calculate_render_state*( cfg: Config, steps: seq[Step], store: ContextStore
         output_name = output_namer( file ) )
     )
 
-  warn "[CALCULATE_RENDER_STATE]", $result.map( ( x ) => x.output_path )
