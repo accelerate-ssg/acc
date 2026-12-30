@@ -252,8 +252,9 @@ proc bindPath*(ctx: ContextStore, keys: openArray[string], node: NodeId) =
   ## Bind an already-built arena subtree at a plain key path. Same
   ## traversal as std/json's `{}=`: plain keys, missing intermediates
   ## become objects, the last key is bound. Intermediates created here are
-  ## deliberately untagged — they are shared structure, not content of
-  ## whichever file happens to vivify them first.
+  ## tagged with the current origin, as any node is: a loader's, for the
+  ## directories above the key of a file loaded before anything was there,
+  ## although they are shared structure rather than content of that file.
   assert keys.len > 0, "bindPath needs at least one key"
   var target = ctx.root
   for i in 0 .. keys.len - 2:
@@ -526,15 +527,33 @@ proc put_back*(ctx: ContextStore) =
   for keys in toSeq(ctx.aside.keys).reversed:
     let before = ctx.aside[keys]
     var now, parent: NodeId
+    # Neither node replaces the other in the sense of `replacedNode`: binding
+    # the old one back is no rebind, and the new one bound over it takes its
+    # place as it was made. The origins `objSet` chains for either are undone,
+    # or each would name the other and a history would never end.
+    let before_origin = ctx.arena.getNodeOrigin(before)
+    var now_origin = InvalidOriginId
     ctx.untracked:
       now = ctx.lookupPath(keys)
+      now_origin = ctx.arena.getNodeOrigin(now)
       if now != InvalidNodeId:
         parent = ctx.lookupPath(keys[0 ..< keys.len - 1])
         if before != InvalidNodeId:
           ctx.arena.objSet(parent, keys[^1], before)
+          ctx.arena.setNodeOrigin(before, before_origin)
     if now == InvalidNodeId: continue  # A script has replaced what it was in.
     if before == InvalidNodeId: ctx.arena.objSet(parent, keys[^1], now)
-    else: ctx.mergePathFrom(keys, addr ctx.arena, now, adopt = true)
+    else:
+      ctx.mergePathFrom(keys, addr ctx.arena, now, adopt = true)
+      var rebound = false
+      ctx.untracked: rebound = ctx.lookupPath(keys) == now
+      if rebound:
+        ctx.arena.setNodeOrigin(now, now_origin)
+      elif before_origin != InvalidOriginId and now_origin != InvalidOriginId and
+           before_origin != now_origin:
+        # Merged in place: the kept node takes the origin of the one merged into
+        # it, as it did when binding it back chained one.
+        ctx.arena.setNodeOrigin(before, now_origin)
   for key in ctx.hidden: ctx.unbindPath([key])
   # The values were tested in the nodes this build made, which are bound no
   # longer where they were merged into the old ones.
