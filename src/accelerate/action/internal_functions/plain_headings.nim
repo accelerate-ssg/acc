@@ -7,6 +7,17 @@
 
 import markdown
 
+# The markdown package matches with std/re, which loads libpcre when the
+# program starts, except for the fork acc.nimble requires with
+# features.markdown.regex defined (src/nim.cfg, test/nim.cfg). So a build that
+# would need pcre stops here. "cannot open file: markdownpkg/regexcompat"
+# means that the compiler found another markdown package first: with two of
+# the same version in the Nimble directory it takes the one it lists first.
+when not defined(features.markdown.regex):
+  {.error: "define features.markdown.regex, or the markdown package needs libpcre".}
+import markdownpkg/regexcompat as markdown_regex
+type MarkdownRegex {.used.} = markdown_regex.Regex
+
 type
   PlainHeading = ref object of Heading
   PlainHeadingParser = ref object of Parser
