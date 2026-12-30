@@ -160,3 +160,28 @@ suite "values tested while content is loaded":
     let other = open_site(root)
     check accelerate.build(other).failed
     check other.paths(md_name).len == 0
+
+  test "loading content tests each value as it is parsed, and walks nothing":
+    # @markdown is declared in a workflow the build does not run, so what the
+    # lists hold is what the loader left.
+    write(root / "acc.yaml", "manifest_version: v1\n" &
+      "directories: {src: src, content: content, destination: public, work: work, scripts: scripts}\n" &
+      "workflows:\n  - name: build\n    steps:\n" & both_step &
+      "  - name: later\n    steps:\n" & md_step)
+    content("a.json", """{"md_a": "*a*", "b": [{"md_c": 1}, "x"], "d": "*d*"}""")
+    content("e.yaml", "md_e: ['*e*', {f: '*f*'}]\ng: '*g*'\n")
+    content("e/h.yaml", "md_h: true\n")
+    let site = open_site(root)
+    discard site.built
+    let tests = site.state.context.value_tests
+    check tests.walked == 0
+    check site.paths(md_name) ==
+      @[".a.md_a", ".a.b[0].md_c", ".e.md_e[0]", ".e.md_e[1].f", ".e.h.md_h"]
+
+    # And converting them walks only the five values @markdown writes back,
+    # one scalar each.
+    configure(both_step & md_step)
+    let converting = open_site(root)
+    let context = converting.built
+    check context["e"]["h"]["md_h"] == %"<p>true</p>\n"
+    check converting.state.context.value_tests.walked == 5
