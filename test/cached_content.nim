@@ -571,3 +571,38 @@ suite "Loading only changed content":
         checkpoint "round " & $round & ": " & changed.join(" ") & " -- " & removed.join(" ")
         site.build(changed, removed)
         check_like_full()
+
+  test "no value's history names one value twice, after rebuilds in a row":
+    proc histories_end(site: Site) =
+      ## Every node reachable from the root: its history ends, without a node
+      ## in it twice.
+      let ctx = site.state.context
+      proc walk(node: NodeId) =
+        var seen: seq[NodeId]
+        for value in ctx.arena.valueHistory(node):
+          check value notin seen
+          if value in seen: return
+          seen.add(value)
+        case ctx.arena.kind(node)
+        of nkObject:
+          for _, child in ctx.arena.objPairs(node): walk(child)
+        of nkArray:
+          for child in ctx.arena.arrItems(node): walk(child)
+        else: discard
+      ctx.untracked: walk(ctx.root)
+    let site = open()
+    check not site.build().failed
+    # Merged in place, then rebound for keys that differ, then for a kind, twice.
+    for text in ["name: second\nintro-markdown:\n  text: '*one*'\n",
+                 "name: second\ntagline: new\nintro-markdown:\n  text: '*one*'\n",
+                 "name: [second]\nintro-markdown:\n  text: '*two*'\n",
+                 "name: third\nintro-markdown:\n  text: '*two*'\n",
+                 "name: third\nintro-markdown:\n  text: '*three*'\n"]:
+      content("site.yaml", text)
+      checkpoint text
+      site.build(["content/site.yaml"])
+      site.histories_end()
+    content("site/extra.yaml", "a: 1\n")
+    site.build(["content/site/extra.yaml"])
+    site.histories_end()
+    check_like_full()
