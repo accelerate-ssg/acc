@@ -118,8 +118,13 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   output file's through `state.output_path`: nothing may depend on the working
   directory of the process, which a library does not control
 - `State` ref object holds: `context` (JsonNode), `config`, `render_state`, `current_step`, `current_workflow`
-- Context is a JSON tree accessed via dot-notation paths (e.g., `state{"site.name"}`)
-- Custom `{}=` and `{}` operators handle nested path traversal with array index support
+- The context is a `ContextStore` (`types/context_store.nim`), an arena read
+  and written through node ids, not through paths written as text
+- A step that works on values as they are stored, `@markdown`, declares a
+  test on a value's path and text (`types/value_tests.nim`) before the build.
+  The loader, a script's changes, `put_back` and the step's own writes call
+  `test_values` on what they stored, and the step takes the slots that passed:
+  it does not search the context
 - `diff` proc computes JSON diffs between context snapshots
 
 **Workflow & Step System** (`src/accelerate/config/types.nim`):
