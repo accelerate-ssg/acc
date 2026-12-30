@@ -6,20 +6,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 # Development build and run
-nimble -d:debug -d:nimDebugDlOpen -p:src --threads:on --mm:orc --deepcopy:on run acc dev ../test_site
+nimble -d:debug -p:src --threads:on --mm:orc run acc dev ../test_site
 
 # Production build
-nimble build -d:release -p:src --threads:on --mm:orc --deepcopy:on
+nimble build -d:release -p:src --threads:on --mm:orc
 
 # Run tests (inline unit tests in source files)
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/types/render_state/file_router.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/types/render_state/file_list.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/page_context.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/portable_path.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/output_name.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/workflow_condition.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/script/engine.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/action/internal_functions/plain_headings.nim
+nim c -r -p:src --threads:on --mm:orc src/accelerate/types/render_state/file_router.nim
+nim c -r -p:src --threads:on --mm:orc src/accelerate/types/render_state/file_list.nim
+nim c -r -p:src --threads:on --mm:orc src/accelerate/page_context.nim
+nim c -r -p:src --threads:on --mm:orc src/accelerate/portable_path.nim
+nim c -r -p:src --threads:on --mm:orc src/accelerate/output_name.nim
+nim c -r -p:src --threads:on --mm:orc src/accelerate/workflow_condition.nim
+nim c -r -p:src --threads:on --mm:orc src/accelerate/script/engine.nim
+nim c -r -p:src --threads:on --mm:orc src/accelerate/action/internal_functions/plain_headings.nim
 
 # End-to-end: build test/smoke_site with a built binary and check its output
 test/smoke_site.sh ./acc
@@ -29,30 +29,38 @@ test/imports.sh
 
 # HTML post-processing
 for m in tags attrs document selector picture_sources page_host; do
-  nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/types/html/$m.nim
+  nim c -r -p:src --threads:on --mm:orc src/accelerate/types/html/$m.nim
 done
 
-# Run standalone test suites
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on src/accelerate/config.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/test_cli.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/render_paths.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/git_filter.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/postprocess.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/script_state.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/cached_content.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/direct_loaders.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/log_entries.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/two_sites.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/output_modes.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/build_ids.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/page_writes.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/commands.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/dev_forwards.nim
-nim c -r -p:src --threads:on --mm:orc --deepcopy:on test/markdown_values.nim
+# Run standalone test suites: every test/*.nim but the helpers routing.nim and
+# content_fixture.nim. git_filter, build_ids and change_sets use fixed folders
+# under the temp directory, so give concurrent runs a TMPDIR each
+nim c -r -p:src --threads:on --mm:orc test/test_config.nim
+nim c -r -p:src --threads:on --mm:orc test/test_cli.nim
+nim c -r -p:src --threads:on --mm:orc test/context_store.nim
+nim c -r -p:src --threads:on --mm:orc test/arena_loading.nim
+nim c -r -p:src --threads:on --mm:orc test/loaded_values.nim
+nim c -r -p:src --threads:on --mm:orc test/change_sets.nim
+nim c -r -p:src --threads:on --mm:orc test/path_router_spec.nim
+nim c -r -p:src --threads:on --mm:orc test/render_paths.nim
+nim c -r -p:src --threads:on --mm:orc test/git_filter.nim
+nim c -r -p:src --threads:on --mm:orc test/postprocess.nim
+nim c -r -p:src --threads:on --mm:orc test/script_state.nim
+nim c -r -p:src --threads:on --mm:orc test/cached_content.nim
+nim c -r -p:src --threads:on --mm:orc test/direct_loaders.nim
+nim c -r -p:src --threads:on --mm:orc test/log_entries.nim
+nim c -r -p:src --threads:on --mm:orc test/two_sites.nim
+nim c -r -p:src --threads:on --mm:orc test/output_modes.nim
+nim c -r -p:src --threads:on --mm:orc test/build_ids.nim
+nim c -r -p:src --threads:on --mm:orc test/page_writes.nim
+nim c -r -p:src --threads:on --mm:orc test/commands.nim
+nim c -r -p:src --threads:on --mm:orc test/dev_forwards.nim
+nim c -r -p:src --threads:on --mm:orc test/markdown_values.nim
 
 # Run template engine tests (from the pitchfork/ directory)
-nim c -r -p:src src/liquid_lib.nim
-nim c -r -p:src src/mustache_lib.nim
+nim c -r test/golden_liquid.nim
+nim c -r src/pitchfork/liquid_lib.nim
+nim c -r src/pitchfork/mustache_lib.nim
 ```
 
 ## Documentation
@@ -117,7 +125,9 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 - A path outside the site's directories goes through `state.resolve`, and an
   output file's through `state.output_path`: nothing may depend on the working
   directory of the process, which a library does not control
-- `State` ref object holds: `context` (JsonNode), `config`, `render_state`, `current_step`, `current_workflow`
+- `State` ref object holds: `context` (a `ContextStore`), `config`,
+  `render_state`, `source_files`, `current_step`, `current_workflow`, and what
+  a selective build needs (`changed_content`, `changed_sources`, `unfinished`, ...)
 - The context is a `ContextStore` (`types/context_store.nim`), an arena read
   and written through node ids, not through paths written as text
 - A step that works on values as they are stored, `@markdown`, declares a
@@ -134,15 +144,16 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   Markdown back, for a value `@markdown` wrote only. `mergeFrom` hands the history of this build's node, or none, to the node
   `put_back` keeps,
   and a script's changes are made under an origin of their own
-- `diff` proc computes JSON diffs between context snapshots
 
 **Workflow & Step System** (`src/accelerate/config/types.nim`):
 - `Workflow` contains steps or references to sub-workflows, with optional `if` conditionals
-- `Step` can be a `module` (built-in), `script` (external), or `command` (shell)
-- Steps have optional `dependsOn`, `timeout`, and `onFailure` fields. Only
-  `onFailure` is implemented (`continue` downgrades a failed step to a
-  warning); `dependsOn` and `timeout` are parsed and then ignored — steps
-  run in declaration order and are never timed out
+- `Step` can be a `module` (built-in), `script` (JavaScript, run in the
+  embedded engine), or `command` (shell)
+- Steps have optional `arguments`, `dependsOn`, `timeout`, and `onFailure`
+  fields. Only `onFailure` is implemented (`continue` downgrades a failed
+  step to a warning); `arguments`, `dependsOn` and `timeout` are parsed and
+  then ignored: no step is given arguments, steps run in declaration order
+  and are never timed out
 - `parallel` and `maxConcurrent` on a workflow are likewise parsed and
   ignored; a composition runs its sub-workflows in sequence
 
@@ -309,15 +320,17 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   compares such builds with full ones
 - Content is parsed into an arena of its own (`loadContent`) and merged into the
   context from there (`mergePath` with an arena, in `context_store.nim`), so a
-  file that does not parse changes nothing. `test/direct_loaders.nim` runs it
-  beside the JsonNode path it replaced
+  file that does not parse changes nothing. `test/direct_loaders.nim` compares
+  what it loads with `direct_loaders.frozen.txt`, the output of the JsonNode
+  path it replaced
 
 **Template Engine** (`../pitchfork/`):
-- One bytecode VM with per-language frontends ("tines") under `pitchfork/tines/`
+- One bytecode VM with per-language frontends ("tines") under `src/pitchfork/tines/`
 - Both built-in engines run on it: `liquid_lib.nim` and `mustache_lib.nim` are
-  the per-language convenience APIs, each accepting a `JsonNode` context
-- The Liquid API also renders lazily against an arena context store, so context
-  reads are tracked by node identity rather than by dotted path
+  the per-language convenience APIs. acc renders through them against the
+  arena (an `Arena` and a root `NodeId`), lazily, so context reads are tracked
+  by node identity rather than by dotted path. Each also takes a `JsonNode`,
+  which acc does not use
 - Both support pre-compilation via `CompiledTemplate` for reuse
 - Partials are passed in as a name -> source table; acc collects them from the
   step's search and partial directories, resolved against the project root
