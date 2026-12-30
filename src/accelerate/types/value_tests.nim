@@ -124,6 +124,15 @@ proc test_value(tests: var ValueTests, segments: seq[Segment], node: NodeId,
   for list in tests.lists.mitems:
     list.set_result(path, segments, node, list.passes(path, text))
 
+proc converted*(tests: var ValueTests, segments: openArray[Segment]) =
+  ## The value at this path was converted: remove its slot from every list,
+  ## so that no later step converts it again. A value stored at the path
+  ## afterwards is tested as any other, and can take a slot again.
+  let path = segments.path_text
+  for list in tests.lists.mitems:
+    let place = list.places.getOrDefault(path, -1)
+    if place >= 0: list.slots[place].node = InvalidNodeId
+
 proc test_subtree*(tests: var ValueTests, arena: Arena, segments: seq[Segment],
                    node: NodeId) =
   ## Run every test on each scalar at or below `node`, which is at `segments`.

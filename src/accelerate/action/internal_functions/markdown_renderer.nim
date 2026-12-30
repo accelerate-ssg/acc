@@ -48,13 +48,11 @@ proc run*(step: Step, state: state_module.State) =
   let
     markdown_config = plainHeadingConfig()
     ctx = state.context
-    # All that matched before the step writes anything: what it writes is
-    # tested as it is written, for a later step, and not converted again here.
     slots = ctx.value_tests.slots(step.test_name)
 
   # The values it writes carry a computed origin. Rebinding a value that
-  # already has one chains the origins, so a converted value's history walks
-  # back to the content file it was loaded from.
+  # already has one chains the origins, and the HTML's origin keeps the node
+  # it replaced, so the Markdown stays readable behind it (`converted_from`).
   let origin = ctx.arena.registerOrigin(sfComputed, "@markdown")
   ctx.arena.pushOrigin(origin)
   try:
@@ -62,16 +60,12 @@ proc run*(step: Step, state: state_module.State) =
       let (container, node) = ctx.arena.resolve(ctx.root, slot.segments)
       # Replaced or removed since it was tested.
       if node != slot.node: continue
-      let
-        kind = ctx.arena.kind(container)
-        html = ctx.arena.newStr(markdown(ctx.arena.leaf_text(node), markdown_config))
-      var written = slot.segments
-      if kind == nkArray:
-        # An entry of a list stays, and its HTML is added at the end.
-        ctx.arena.arrPush(container, html)
-        written[^1].index = ctx.arena.arrLen(container) - 1
+      let html = ctx.arena.newStr(markdown(ctx.arena.leaf_text(node), markdown_config))
+      if ctx.arena.kind(container) == nkArray:
+        ctx.arena.arrSet(container, slot.segments[^1].index, html)
       else:
         ctx.arena.objSet(container, slot.segments[^1].key, html)
-      ctx.test_values(written)
+      # Converted once: no later step converts it again.
+      ctx.value_tests.converted(slot.segments)
   finally:
     ctx.arena.popOrigin()

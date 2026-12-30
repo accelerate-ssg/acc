@@ -54,11 +54,11 @@ suite "@markdown":
         "posts": [{"md_body": "<p><strong>b</strong></p>\n", "title": "*t*"}]},
       "md_page": "<p><em>whole</em></p>\n"}
 
-  test "an array of strings keeps them and gets the HTML of each added":
+  test "each string of an array is replaced where it is":
     configure(yaml_step & md_step)
     content("c.yaml", "md_list: ['# One', '*two*']\nlist: ['*three*']\n")
     check open_site(root).built == %*{"c": {
-      "md_list": ["# One", "*two*", "<h1>One</h1>\n", "<p><em>two</em></p>\n"],
+      "md_list": ["<h1>One</h1>\n", "<p><em>two</em></p>\n"],
       "list": ["*three*"]}}
 
   test "values other than strings are converted as their text":
@@ -108,23 +108,21 @@ suite "@markdown":
     let site = open_site(root)
     let expected = %*{
       "c": {"md_top": "<h1>Top</h1>\n", "md_more": "<p><em>m</em></p>\n"},
-      "made": {"md_x": "<p><em>s</em></p>\n", "md_l": ["*a*", "<p><em>a</em></p>\n"], "y": "*n*"}}
+      "made": {"md_x": "<p><em>s</em></p>\n", "md_l": ["<p><em>a</em></p>\n"], "y": "*n*"}}
     check site.built == expected
     # Content and scripts run again in full, and are converted once.
     check site.built(["content/c.yaml"]) == expected
     check open_site(root).built(["content/c.yaml"]) == expected
 
-  test "a second step converts what matches it again, the first one's HTML included":
+  test "a second step leaves what the first one converted":
     configure(yaml_step & md_step & md_step)
     content("c.yaml", "md_top: '# Top'\nmd_list: ['# One', '*two*']\nflag: \"[//]: # (x)\\n*f*\"\n")
     check open_site(root).built == %*{"c": {
       "md_top": "<h1>Top</h1>\n",
-      "md_list": ["# One", "*two*", "<h1>One</h1>\n", "<p><em>two</em></p>\n",
-                  "<h1>One</h1>\n", "<p><em>two</em></p>\n",
-                  "<h1>One</h1>\n", "<p><em>two</em></p>\n"],
+      "md_list": ["<h1>One</h1>\n", "<p><em>two</em></p>\n"],
       "flag": "<p><em>f</em></p>\n"}}
 
-  test "a second step with other tests finds what the first wrote by its content":
+  test "a second step with other tests leaves what the first wrote, matching or not":
     configure(yaml_step &
       "      - {module: '@markdown', path_contains: '', content_starts_with: '[//]:'}\n" &
       "      - {module: '@markdown', path_contains: '', content_starts_with: '<p>'}\n")
@@ -147,8 +145,7 @@ suite "@markdown":
         result.add($o.format & " " & arena.getSourcePath(o.sourceId))
     check arena.objGet(c, "md_top").described == @["sfComputed @markdown", "sfYaml " & file]
     let list = arena.objGet(c, "md_list")
-    check arena.arrGet(list, 0).described == @["sfYaml " & file]
-    check arena.arrGet(list, 1).described == @["sfComputed @markdown"]
+    check arena.arrGet(list, 0).described == @["sfComputed @markdown", "sfYaml " & file]
 
   test "a changed file is converted again and nothing else, in the same process and from the cache":
     configure(yaml_step & md_step &
@@ -159,8 +156,8 @@ suite "@markdown":
     write(root / "src/b.liquid", "{{ b.md_top }}")
     let site = open_site(root)
     proc expected(a: string): JsonNode = %*{
-      "a": {"md_top": "<h1>" & a & "</h1>\n", "md_list": ["*" & a & "*", "<p><em>" & a & "</em></p>\n"]},
-      "b": {"md_top": "<h1>B</h1>\n", "md_list": ["*b*", "<p><em>b</em></p>\n"]}}
+      "a": {"md_top": "<h1>" & a & "</h1>\n", "md_list": ["<p><em>" & a & "</em></p>\n"]},
+      "b": {"md_top": "<h1>B</h1>\n", "md_list": ["<p><em>b</em></p>\n"]}}
     proc rendered(site: Site): seq[string] = site.state.written_outputs.toSeq.sorted
     check site.built == expected("A")
     check site.rendered == @["a.html", "b.html"]
@@ -218,18 +215,18 @@ suite "@markdown":
     let expected = %*{"shop": {
       "md_a": "<p><em>a</em></p>\n",
       "list": {"md_b": "<p><em>new</em></p>\n"},
-      "more": {"md_d": ["*d*", "<p><em>d</em></p>\n"]}}}
+      "more": {"md_d": ["<p><em>d</em></p>\n"]}}}
     check site.built == expected
     content("shop/list.yaml", "md_b: '*newer*'\n")
     expected["shop"]["list"]["md_b"] = %"<p><em>newer</em></p>\n"
     check site.built(["content/shop/list.yaml"], full = false) == expected
     check open_site(root).built(["content/shop.yaml"], full = false) == expected
 
-  test "two files over the same list, merged in place, add the HTML once":
+  test "two files over the same list, merged in place, convert it once":
     configure(yaml_step & md_step)
     content("shop.yaml", "list: {md_l: ['*a*']}\n")
     content("shop/list.yaml", "md_l: ['*a*']\n")
-    check open_site(root).built == %*{"shop": {"list": {"md_l": ["*a*", "<p><em>a</em></p>\n"]}}}
+    check open_site(root).built == %*{"shop": {"list": {"md_l": ["<p><em>a</em></p>\n"]}}}
 
   test "a value the first step converted is left alone by a second it no longer matches":
     configure(yaml_step &
@@ -249,7 +246,7 @@ suite "@markdown":
     let site = open_site(root)
     proc expected(a: string): JsonNode =
       let h = "<p><em>" & a & "</em></p>\n"
-      %*{"a": {"md_top": "<h1>" & a & "</h1>\n", "md_list": ["*" & a & "*", h, h, h]}}
+      %*{"a": {"md_top": "<h1>" & a & "</h1>\n", "md_list": [h]}}
     check site.built == expected("A")
     content("a.yaml", "md_top: '# C'\nmd_list: ['*C*']\n")
     check site.built(["content/a.yaml"], full = false) == expected("C")
@@ -263,7 +260,7 @@ suite "@markdown":
       "  - name: again\n    steps:\n" & md_step)
     content("c.yaml", "md_top: '# T'\nmd_l: ['*a*']\n")
     let site = open_site(root)
-    let expected = %*{"c": {"md_top": "<h1>T</h1>\n", "md_l": ["*a*", "<p><em>a</em></p>\n"]}}
+    let expected = %*{"c": {"md_top": "<h1>T</h1>\n", "md_l": ["<p><em>a</em></p>\n"]}}
     check site.built == expected
     check not site.run_workflow("again").failed
     check site.context == expected
@@ -279,8 +276,8 @@ suite "@markdown":
     content("c.yaml", "\"a.b\": {md_x: '*x*'}\n")
     check open_site(root).built == %*{"c": {"a.b": {"md_x": "<p><em>x</em></p>\n"}}}
 
-  test "a list in a list gets the HTML of its entries added to it":
+  test "a list in a list has its entries replaced where they are":
     configure(yaml_step & md_step)
     content("c.yaml", "md_ll: [['*a*', '*b*']]\n")
     check open_site(root).built == %*{"c": {
-      "md_ll": [["*a*", "*b*", "<p><em>a</em></p>\n", "<p><em>b</em></p>\n"]]}}
+      "md_ll": [["<p><em>a</em></p>\n", "<p><em>b</em></p>\n"]]}}
