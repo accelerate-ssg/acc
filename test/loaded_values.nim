@@ -42,6 +42,16 @@ suite "values tested while content is loaded":
       site.context
     proc paths(site: Site, name: string): seq[string] =
       site.state.context.value_tests.slots(name).mapIt(it.segments.path_text)
+    proc loaded_paths(load, later: string, names: varargs[string]): seq[seq[string]] =
+      ## The slots the loader left, with the tests declared in a workflow the
+      ## build does not run: a step that converts a value removes its slot.
+      write(root / "acc.yaml", "manifest_version: v1\n" &
+        "directories: {src: src, content: content, destination: public, work: work, scripts: scripts}\n" &
+        "workflows:\n  - name: build\n    steps:\n" & load &
+        "  - name: later\n    steps:\n" & later)
+      let site = open_site(root)
+      discard site.built
+      for name in names: result.add(site.paths(name))
     createDir(root / "src")
 
   teardown:
@@ -88,7 +98,7 @@ suite "values tested while content is loaded":
     content("a.yaml", "plain: &m {t: '*x*', n: [1]}\nmd_copy: *m\n")
     check open_site(root).built == %*{"a": {
       "plain": {"t": "*x*", "n": [1]},
-      "md_copy": {"t": "<p><em>x</em></p>\n", "n": [1, "<p>1</p>\n"]}}}
+      "md_copy": {"t": "<p><em>x</em></p>\n", "n": ["<p>1</p>\n"]}}}
     configure(yaml_step & flag_step)
     content("a.yaml", "first: &m {t: '!md *x*', u: plain}\nsecond: *m\n")
     check open_site(root).built == %*{"a": {
@@ -102,9 +112,10 @@ suite "values tested while content is loaded":
     content("c.yaml", "# nothing but a comment\n")
     let site = open_site(root)
     check site.built == %*{
-      "a": [{"md_x": "<p><em>x</em></p>\n"}, {"md_list": ["*y*", "<p><em>y</em></p>\n"]}],
+      "a": [{"md_x": "<p><em>x</em></p>\n"}, {"md_list": ["<p><em>y</em></p>\n"]}],
       "b": [], "c": []}
-    check site.paths(md_name) == @[".a[0].md_x", ".a[1].md_list[0]", ".a[1].md_list[1]"]
+    check loaded_paths(yaml_step, md_step, md_name) ==
+      @[@[".a[0].md_x", ".a[1].md_list[0]"]]
 
   test "a second file at the same key overwrites a matched value in place":
     # Two loaders, so that the YAML file is the first at the key.
@@ -138,13 +149,14 @@ suite "values tested while content is loaded":
       """ "list": [{"md_e": "*e*"}, "!md *f*"]}""")
     let json_site = open_site(root)
     let from_json = json_site.built
-    let json_paths = (json_site.paths(md_name), json_site.paths(flag_name))
+    let json_paths = loaded_paths(both_step, md_step & flag_step, md_name, flag_name)
     removeFile(root / "content/c.json")
     content("c.yaml", "md_a: '*a*'\nb: {md_c: ['*c*', 2], d: '!md *d*'}\n" &
       "list: [{md_e: '*e*'}, '!md *f*']\n")
+    configure(both_step & md_step & flag_step)
     let yaml_site = open_site(root)
     check yaml_site.built == from_json
-    check (yaml_site.paths(md_name), yaml_site.paths(flag_name)) == json_paths
+    check loaded_paths(both_step, md_step & flag_step, md_name, flag_name) == json_paths
     check json_paths[0].len > 0 and json_paths[1].len > 0
 
   test "a file that fails to parse leaves no slot and fails the build":
@@ -178,10 +190,10 @@ suite "values tested while content is loaded":
     check site.paths(md_name) ==
       @[".a.md_a", ".a.b[0].md_c", ".e.md_e[0]", ".e.md_e[1].f", ".e.h.md_h"]
 
-    # And converting them walks only the five values @markdown writes back,
-    # one scalar each.
+    # And converting them walks nothing either: the step tests none of what
+    # it writes, it removes the slot of each value it converts.
     configure(both_step & md_step)
     let converting = open_site(root)
     let context = converting.built
     check context["e"]["h"]["md_h"] == %"<p>true</p>\n"
-    check converting.state.context.value_tests.walked == 5
+    check converting.state.context.value_tests.walked == 0
