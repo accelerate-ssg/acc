@@ -2,11 +2,12 @@
 ## values, what it writes in their place, the origin it gives them, and what
 ## that does to the next build, in the same process and from the cache.
 
-import std/[algorithm, importutils, json, os, sequtils, sets, tempfiles, times, unittest]
+import std/[algorithm, importutils, json, os, sequtils, sets, strutils, tempfiles, times, unittest]
 
 import accelerate
 import accelerate/state as state_module
 import arena_context_store
+import accelerate/types/context_store
 
 privateAccess(Site)
 
@@ -281,3 +282,131 @@ suite "@markdown":
     content("c.yaml", "md_ll: [['*a*', '*b*']]\n")
     check open_site(root).built == %*{"c": {
       "md_ll": [["<p><em>a</em></p>\n", "<p><em>b</em></p>\n"]]}}
+
+  # The Markdown behind the HTML: `converted_from` gives the node the HTML
+  # took the place of, which is what this build converted.
+
+  proc source(site: Site, path: varargs[string]): string =
+    ## The text of what the value at `path` was converted from: a key, or an
+    ## index written as a number.
+    let ctx = site.state.context
+    var node = ctx.root
+    for part in path:
+      node = if ctx.arena.kind(node) == nkArray: ctx.arena.arrGet(node, parseInt(part))
+             else: ctx.arena.objGet(node, part)
+    let from_node = ctx.converted_from(node)
+    check from_node != InvalidNodeId
+    if from_node == InvalidNodeId: "" else: ctx.arena.leaf_text(from_node)
+
+  test "the Markdown is read back at a key, a nested key, a list and a list in a list":
+    configure(yaml_step & md_step)
+    content("c.yaml", "md_top: '# Top'\nnest: {md_in: '*in*'}\nmd_list: ['*a*', '*b*']\n" &
+      "md_ll: [['*c*']]\n")
+    let site = open_site(root)
+    check site.built["c"]["md_ll"] == %*[["<p><em>c</em></p>\n"]]
+    check site.source("c", "md_top") == "# Top"
+    check site.source("c", "nest", "md_in") == "*in*"
+    check site.source("c", "md_list", "0") == "*a*"
+    check site.source("c", "md_list", "1") == "*b*"
+    check site.source("c", "md_ll", "0", "0") == "*c*"
+    # A value that was not converted has nothing behind it.
+    let ctx = site.state.context
+    check ctx.converted_from(ctx.arena.objGet(ctx.root, "c")) == InvalidNodeId
+
+  test "the Markdown is read back from the cache, in a build that converts nothing":
+    configure(yaml_step & md_step & "      - {module: '@liquid', glob: '**/*.liquid'}\n")
+    content("c.yaml", "md_top: '# Top'\nmd_list: ['*a*']\n")
+    write(root / "src/c.liquid", "{{ c.md_top }}")
+    discard open_site(root).built
+    let reopened = open_site(root)
+    check reopened.built(["src/c.liquid"], full = false)["c"]["md_top"] == %"<h1>Top</h1>\n"
+    check reopened.state.loaded_keys.len == 0
+    check reopened.source("c", "md_top") == "# Top"
+    check reopened.source("c", "md_list", "0") == "*a*"
+
+  test "the Markdown is read back after a build that loads only the changed file":
+    configure(yaml_step & md_step & "      - {module: '@liquid', glob: '**/*.liquid'}\n")
+    content("c.yaml", "md_a: '# A'\nmd_b: '*b*'\nmd_c: '*c*'\nmd_l: ['*l*']\n")
+    write(root / "src/c.liquid", "{{ c.md_a }}")
+    let site = open_site(root)
+    discard site.built
+    let
+      ctx = site.state.context
+      c = ctx.arena.objGet(ctx.root, "c")
+      kept = [ctx.arena.objGet(c, "md_a"), ctx.arena.objGet(c, "md_b"),
+              ctx.arena.objGet(c, "md_c")]
+    # An edit, one that gives the same HTML, and none.
+    content("c.yaml", "md_a: '# A2'\nmd_b: '*b*  '\nmd_c: '*c*'\nmd_l: ['*l2*']\n")
+    let context = site.built(["content/c.yaml"], full = false)
+    check site.state.loaded_keys == @[@["c"]]
+    check context["c"] == %*{"md_a": "<h1>A2</h1>\n", "md_b": "<p><em>b</em></p>\n",
+      "md_c": "<p><em>c</em></p>\n", "md_l": ["<p><em>l2</em></p>\n"]}
+    # Merged in place: the nodes are the ones of the first build.
+    check [ctx.arena.objGet(c, "md_a"), ctx.arena.objGet(c, "md_b"),
+           ctx.arena.objGet(c, "md_c")] == kept
+    check site.source("c", "md_a") == "# A2"
+    check site.source("c", "md_b") == "*b*  "
+    check site.source("c", "md_c") == "*c*"
+    check site.source("c", "md_l", "0") == "*l2*"
+    # The slots it converted are gone, and put_back brought none of them back.
+    check ctx.value_tests.slots("@markdown path_contains=md_ content_starts_with=[//]:").len == 0
+    # And from the cache, in another process.
+    content("c.yaml", "md_a: '# A3'\nmd_b: '*b*  '\nmd_c: '*c*'\nmd_l: ['*l2*']\n")
+    let reopened = open_site(root)
+    discard reopened.built(["content/c.yaml"], full = false)
+    check reopened.source("c", "md_a") == "# A3"
+    check reopened.source("c", "md_c") == "*c*"
+
+  test "the Markdown is read back after the same workflow ran twice in one process":
+    configure(yaml_step & md_step)
+    content("c.yaml", "md_top: '# Top'\nmd_list: ['*a*']\n")
+    let site = open_site(root)
+    discard site.built
+    check site.built == %*{"c": {"md_top": "<h1>Top</h1>\n", "md_list": ["<p><em>a</em></p>\n"]}}
+    check site.source("c", "md_top") == "# Top"
+    check site.source("c", "md_list", "0") == "*a*"
+    check not site.run_workflow("build").failed
+    check site.source("c", "md_top") == "# Top"
+    check site.source("c", "md_list", "0") == "*a*"
+
+  test "loading the same files again in a build converts them again, once each":
+    configure(yaml_step & md_step & yaml_step & md_step)
+    content("c.yaml", "md_top: '# Top'\nmd_list: ['*a*']\n")
+    let site = open_site(root)
+    check site.built == %*{"c": {"md_top": "<h1>Top</h1>\n", "md_list": ["<p><em>a</em></p>\n"]}}
+    check site.source("c", "md_top") == "# Top"
+    check site.source("c", "md_list", "0") == "*a*"
+
+  test "the Markdown a script wrote is read back":
+    configure(yaml_step & "      - {script: s.js}\n" & md_step)
+    content("c.yaml", "x: 1\n")
+    write(root / "scripts/s.js", "context.made = {md_x: '*s*', md_l: ['*a*']};" &
+      "context.c.md_more = '*m*'")
+    let site = open_site(root)
+    discard site.built
+    check site.source("made", "md_x") == "*s*"
+    check site.source("made", "md_l", "0") == "*a*"
+    check site.source("c", "md_more") == "*m*"
+    let ctx = site.state.context
+    let made = ctx.converted_from(ctx.arena.objGet(ctx.arena.objGet(ctx.root, "made"), "md_x"))
+    check ctx.arena.getOrigin(ctx.arena.getNodeOrigin(made)).format == sfComputed
+    check ctx.arena.getSourcePath(ctx.arena.getOrigin(ctx.arena.getNodeOrigin(made)).sourceId) == "s.js"
+
+  test "a cache of the format before is ignored with a warning, and builds everything":
+    configure(yaml_step & md_step & "      - {module: '@liquid', glob: '**/*.liquid'}\n")
+    content("c.yaml", "md_list: ['*a*']\n")
+    write(root / "src/c.liquid", "{{ c.md_list[0] }}")
+    discard open_site(root).built
+    let cache = root / "work/context.cache"
+    check fileExists(cache)
+    # The version follows the magic number.
+    var bytes = readFile(cache)
+    let old = ContextCacheVersion - 1
+    for i in 0 .. 3: bytes[4 + i] = char((old shr (8 * i)) and 0xff)
+    writeFile(cache, bytes)
+    var warnings: seq[string]
+    let handler: LogHandler = proc (entry: LogEntry) =
+      if entry.level == lvlWarn: warnings.add entry.message
+    let site = open_site(root, SiteOptions(on_log: handler, log_level: lvlWarn))
+    check site.built(["content/c.yaml"]) == %*{"c": {"md_list": ["<p><em>a</em></p>\n"]}}
+    check warnings[0] == "Ignoring context cache from format version " & $old
