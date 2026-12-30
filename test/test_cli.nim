@@ -3,6 +3,10 @@ import unittest, os, strutils
 import accelerate/config
 from acc/cli import parse_command_line, overrides
 
+proc os_path(path: string): string =
+  ## A path written with `/`, as the OS writes it: with \\ on Windows.
+  path.replace('/', DirSep)
+
 # ============================================================================
 # CLI helper function tests
 # ============================================================================
@@ -14,22 +18,22 @@ suite "resolveDir":
 
   test "relative path is resolved against root":
     let result = resolveDir("/root", "src")
-    check result == "/root/src"
+    check result == os_path("/root/src")
 
   test "nested relative path is resolved":
     let result = resolveDir("/root", "a/b/c")
-    check result == "/root/a/b/c"
+    check result == os_path("/root/a/b/c")
 
   test "dot-relative paths are normalized":
     let result = resolveDir("/root", "./src")
-    check result == "/root/src"
+    check result == os_path("/root/src")
 
   test "parent-relative paths are normalized":
     let result = resolveDir("/root/sub", "../other")
-    check result == "/root/other"
+    check result == os_path("/root/other")
 
   test "an absolute path is kept":
-    check resolveDir("/root", "/srv/../output/") == "/output"
+    check resolveDir("/root", "/srv/../output/") == os_path("/output")
 
 suite "read_config":
   setup:
@@ -44,9 +48,9 @@ suite "read_config":
     let dirs = read_config(root, "acc.yaml", Directories(destination: "out", build: "/b")).directories
     check dirs.root == root
     check dirs.src == root / "src"
-    check dirs.work == "/var/work"
+    check dirs.work == os_path("/var/work")
     check dirs.destination == root / "out"
-    check dirs.build == "/b"
+    check dirs.build == os_path("/b")
     check dirs.content == ""
 
   test "a missing or malformed file is an error that names it":
@@ -148,7 +152,7 @@ directories:
     let root = "/project"
     # Simulate CLI override: --src custom_src
     config.directories.src = resolveDir(root, "custom_src")
-    check config.directories.src == "/project/custom_src"
+    check config.directories.src == os_path("/project/custom_src")
 
   test "config file value preserved when no CLI override":
     let config = loadConfig("""
