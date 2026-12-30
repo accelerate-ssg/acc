@@ -72,11 +72,20 @@ type
     ## the values that passed them, see value_tests.nim.
     value_tests*: ValueTests
 
+const converter_name* = "@markdown"
+  ## The source of the origin `@markdown` writes under.
+
 proc converted_from*(ctx: ContextStore, node: NodeId): NodeId =
-  ## The node whose value `node` was converted from, such as the Markdown
-  ## that `@markdown` replaced with this HTML, or InvalidNodeId. The arena's
-  ## `replacedNode`: the node the value took the place of when it was bound
-  ## over it under another origin. Records no access.
+  ## The node whose value `node` was converted from: the Markdown that
+  ## `@markdown` replaced with this HTML, or InvalidNodeId for a value that
+  ## step did not write. The arena's `replacedNode` and `valueHistory` give
+  ## any value's earlier one, a script's bound over a loaded one included.
+  ## Records no access.
+  let origin = ctx.arena.getNodeOrigin(node)
+  if origin == InvalidOriginId: return InvalidNodeId
+  let o = ctx.arena.getOrigin(origin)
+  if o.format != sfComputed or ctx.arena.getSourcePath(o.sourceId) != converter_name:
+    return InvalidNodeId
   ctx.arena.replacedNode(node)
 
 proc newContextStore*(): ContextStore =
@@ -279,29 +288,34 @@ proc toJson*(ctx: ContextStore): JsonNode =
   ## Materialize the whole context as a JsonNode tree.
   ctx.arena.toJson(ctx.root)
 
-proc mergeNode(ctx: ContextStore, id: NodeId, j: JsonNode): bool =
+proc mergeNode(ctx: ContextStore, id: NodeId, j: JsonNode,
+               path: var seq[Segment], written: var seq[seq[Segment]]): bool =
   ## Reconcile an arena node with what a script left, in place where
   ## possible, so unchanged nodes keep their identity and produce no write
   ## records. Returns false when the caller must rebind instead: the kind
   ## changed or an array shrank. An object merges whatever its keys: those
-  ## the script removed linger.
+  ## the script removed linger. `path` is where `id` is; the paths of the
+  ## values it writes or binds are added to `written`, and nothing else.
   let k = ctx.arena.kind(id)
+  template wrote(body: untyped) =
+    body
+    written.add(path)
   case j.kind
   of JString:
     if k != nkString: return false
-    if ctx.arena.getStr(id) != j.getStr: ctx.arena.setStr(id, j.getStr)
+    if ctx.arena.getStr(id) != j.getStr: wrote(ctx.arena.setStr(id, j.getStr))
     true
   of JInt:
     if k != nkInt: return false
-    if ctx.arena.getInt(id) != j.getInt: ctx.arena.setInt(id, j.getInt)
+    if ctx.arena.getInt(id) != j.getInt: wrote(ctx.arena.setInt(id, j.getInt))
     true
   of JFloat:
     if k != nkFloat: return false
-    if ctx.arena.getFloat(id) != j.getFloat: ctx.arena.setFloat(id, j.getFloat)
+    if ctx.arena.getFloat(id) != j.getFloat: wrote(ctx.arena.setFloat(id, j.getFloat))
     true
   of JBool:
     if k != nkBool: return false
-    if ctx.arena.getBool(id) != j.getBool: ctx.arena.setBool(id, j.getBool)
+    if ctx.arena.getBool(id) != j.getBool: wrote(ctx.arena.setBool(id, j.getBool))
     true
   of JNull:
     k == nkNull
@@ -309,23 +323,28 @@ proc mergeNode(ctx: ContextStore, id: NodeId, j: JsonNode): bool =
     if k != nkObject: return false
     for key, val in j:
       let child = ctx.arena.objGet(id, key)
-      if child == InvalidNodeId or not ctx.mergeNode(child, val):
+      path.add(key_segment(key))
+      if child == InvalidNodeId or not ctx.mergeNode(child, val, path, written):
         if child != InvalidNodeId:
           ctx.arena.retireSubtree(child)
-        ctx.arena.objSet(id, key, ctx.arena.fromJson(val))
+        wrote(ctx.arena.objSet(id, key, ctx.arena.fromJson(val)))
+      path.setLen(path.len - 1)
     true
   of JArray:
     if k != nkArray: return false
     let existing = ctx.arena.arrLen(id)
     if j.len < existing: return false
-    for i in 0 ..< existing:
-      let element = ctx.arena.arrGet(id, i)
-      if not ctx.mergeNode(element, j[i]):
-        # One element changed shape: rebind that slot, not the array.
-        ctx.arena.retireSubtree(element)
-        ctx.arena.arrSet(id, i, ctx.arena.fromJson(j[i]))
-    for i in existing ..< j.len:
-      ctx.arena.arrPush(id, ctx.arena.fromJson(j[i]))
+    for i in 0 ..< j.len:
+      path.add(Segment(index: i))
+      if i < existing:
+        let element = ctx.arena.arrGet(id, i)
+        if not ctx.mergeNode(element, j[i], path, written):
+          # One element changed shape: rebind that slot, not the array.
+          ctx.arena.retireSubtree(element)
+          wrote(ctx.arena.arrSet(id, i, ctx.arena.fromJson(j[i])))
+      else:
+        wrote(ctx.arena.arrPush(id, ctx.arena.fromJson(j[i])))
+      path.setLen(path.len - 1)
     true
 
 proc lookupPath*(ctx: ContextStore, keys: openArray[string]): NodeId =
@@ -448,13 +467,15 @@ proc merge_in_place(ctx: ContextStore, id: NodeId, src: ptr Arena, sid: NodeId,
 
 proc mergeFrom(ctx: ContextStore, id: NodeId, src: ptr Arena, sid: NodeId,
                adopt: static bool): bool =
-  ## `merge_in_place`. A node of the context's own arena that replaced another,
-  ## as `@markdown`'s HTML replaces the Markdown, hands its origin to the node
-  ## that is kept in its place, so that what it was converted from can be read
-  ## from that one (`converted_from`). Setting an origin records nothing.
+  ## `merge_in_place`. A node kept in the place of one of the context's own
+  ## arena takes that one's history: the node it replaced, as `@markdown`'s
+  ## HTML replaces the Markdown, so that `converted_from` reads it from the
+  ## kept one, or none, so that a link from an earlier build that is no longer
+  ## true goes. Setting an origin records nothing.
   result = ctx.merge_in_place(id, src, sid, adopt)
   when adopt:
-    if result and id != sid and ctx.arena.replacedNode(sid) != InvalidNodeId:
+    if result and id != sid and (ctx.arena.replacedNode(sid) != InvalidNodeId or
+                                 ctx.arena.replacedNode(id) != InvalidNodeId):
       ctx.arena.setNodeOrigin(id, ctx.arena.getNodeOrigin(sid))
 
 proc mergePathFrom(ctx: ContextStore, keys: openArray[string], src: ptr Arena,
@@ -536,15 +557,20 @@ proc applyScriptChanges*(ctx: ContextStore, j: JsonNode,
   if j == nil or j.kind != JObject:
     return
   proc apply() =
+    # Only what the merge wrote or bound is tested: a value the script left
+    # as it was, converted or not, is as it was tested before.
+    var written: seq[seq[Segment]]
     if origin != InvalidOriginId: ctx.arena.pushOrigin(origin)
     try:
       for key, val in j:
         let child = ctx.arena.objGet(ctx.root, key)
-        if child == InvalidNodeId or not ctx.mergeNode(child, val):
+        var path = @[key_segment(key)]
+        if child == InvalidNodeId or not ctx.mergeNode(child, val, path, written):
           ctx.arena.objSet(ctx.root, key, ctx.arena.fromJson(val))
+          written.add(path)
     finally:
       if origin != InvalidOriginId: ctx.arena.popOrigin()
-    for key in j.keys: ctx.test_values([key])
+    for path in written: ctx.test_values(path)
   for key in j.keys:
     if key notin ctx.script_keys: ctx.script_keys.add(key)
   if not ctx.sets_aside:

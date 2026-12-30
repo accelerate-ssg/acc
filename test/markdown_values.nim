@@ -410,3 +410,63 @@ suite "@markdown":
     let site = open_site(root, SiteOptions(on_log: handler, log_level: lvlWarn))
     check site.built(["content/c.yaml"]) == %*{"c": {"md_list": ["<p><em>a</em></p>\n"]}}
     check warnings[0] == "Ignoring context cache from format version " & $old
+
+  proc history(site: Site, path: varargs[string]): seq[string] =
+    ## The texts of `valueHistory` at `path`.
+    let ctx = site.state.context
+    var node = ctx.root
+    for part in path:
+      node = if ctx.arena.kind(node) == nkArray: ctx.arena.arrGet(node, parseInt(part))
+             else: ctx.arena.objGet(node, part)
+    for earlier in ctx.arena.valueHistory(node): result.add(ctx.arena.leaf_text(earlier))
+
+  proc from_node(site: Site, path: varargs[string]): NodeId =
+    let ctx = site.state.context
+    var node = ctx.root
+    for part in path: node = ctx.arena.objGet(node, part)
+    ctx.converted_from(node)
+
+  test "a value no longer converted, after a build that loads only its file, has nothing behind it":
+    configure(yaml_step & md_step & "      - {module: '@liquid', glob: '**/*.liquid'}\n")
+    content("c.yaml", "flag: \"[//]: # (x)\\n*f*\"\nother: \"[//]: # (x)\\n*o*\"\n")
+    write(root / "src/c.liquid", "{{ c.flag }}")
+    let site = open_site(root)
+    check site.built["c"]["flag"] == %"<p><em>f</em></p>\n"
+    # Plain text, and text that is the HTML it had.
+    content("c.yaml", "flag: just text\nother: \"<p><em>o</em></p>\\n\"\n")
+    check site.built(["content/c.yaml"], full = false)["c"] ==
+      %*{"flag": "just text", "other": "<p><em>o</em></p>\n"}
+    check site.from_node("c", "flag") == InvalidNodeId
+    check site.from_node("c", "other") == InvalidNodeId
+    check site.history("c", "flag") == @["just text"]
+
+  test "a script that writes beside converted values leaves them converted once":
+    configure(yaml_step & md_step & "      - {script: s.js}\n" & md_step)
+    content("c.yaml", "md_top: '*a*'\nmd_l: ['*b*']\n")
+    write(root / "scripts/s.js", "context.c.other = 'x';")
+    let site = open_site(root)
+    check site.built == %*{"c": {"md_top": "<p><em>a</em></p>\n",
+      "md_l": ["<p><em>b</em></p>\n"], "other": "x"}}
+    check site.history("c", "md_top") == @["<p><em>a</em></p>\n", "*a*"]
+    check site.history("c", "md_l", "0") == @["<p><em>b</em></p>\n", "*b*"]
+
+  test "Markdown a script writes over a converted value is converted again":
+    configure(yaml_step & md_step & "      - {script: s.js}\n" & md_step)
+    content("c.yaml", "md_top: '*a*'\nmd_l: ['*b*']\n")
+    write(root / "scripts/s.js", "context.c.md_top = '*z*'; context.c.md_l[0] = '*y*';")
+    let site = open_site(root)
+    check site.built == %*{"c": {"md_top": "<p><em>z</em></p>\n",
+      "md_l": ["<p><em>y</em></p>\n"]}}
+    check site.source("c", "md_top") == "*z*"
+    check site.source("c", "md_l", "0") == "*y*"
+
+  test "a value a script bound over a loaded one was not converted from it":
+    configure(yaml_step & "      - {script: s.js}\n")
+    content("c.yaml", "x: plain\n")
+    write(root / "scripts/s.js", "context.c.x = {a: 1};")
+    let site = open_site(root)
+    check site.built == %*{"c": {"x": {"a": 1}}}
+    let ctx = site.state.context
+    let x = ctx.arena.objGet(ctx.arena.objGet(ctx.root, "c"), "x")
+    check ctx.arena.replacedNode(x) != InvalidNodeId  # The arena knows it,
+    check ctx.converted_from(x) == InvalidNodeId      # but nothing was converted.
