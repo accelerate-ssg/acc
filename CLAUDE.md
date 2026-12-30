@@ -124,13 +124,15 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   test on a value's path and text (`types/value_tests.nim`) before the build.
   The loader tests each value as the parser creates it, with a `LoadVisitor`
   that `loadJson` and `yamlToArena` call, and records the slots once the file
-  is merged. A script's changes call `test_values` on what they stored, and
+  is merged. A script's changes call `test_values` on each value the merge
+  wrote and each subtree it bound, not on what they left as it was, and
   `put_back` finds the slots' nodes again by path. The step takes the slots
   that passed: it does not search the context. It replaces each value in
   place, a list entry with `arrSet`, and removes the slot at that path from
   every list (`converted`), so no later step converts it again. The HTML's
   origin keeps the node it replaced: `ContextStore.converted_from` reads the
-  Markdown back. `mergeFrom` hands that origin to the node `put_back` keeps,
+  Markdown back, for a value `@markdown` wrote only. `mergeFrom` hands the history of this build's node, or none, to the node
+  `put_back` keeps,
   and a script's changes are made under an origin of their own
 - `diff` proc computes JSON diffs between context snapshots
 

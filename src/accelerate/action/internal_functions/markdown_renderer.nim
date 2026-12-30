@@ -59,7 +59,7 @@ proc run*(step: Step, state: state_module.State) =
   # The values it writes carry a computed origin. Rebinding a value that
   # already has one chains the origins, and the HTML's origin keeps the node
   # it replaced, so the Markdown stays readable behind it (`converted_from`).
-  let origin = ctx.arena.registerOrigin(sfComputed, "@markdown")
+  let origin = ctx.arena.registerOrigin(sfComputed, converter_name)
   ctx.arena.pushOrigin(origin)
   try:
     for slot in slots:
