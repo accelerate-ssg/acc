@@ -1,11 +1,26 @@
 name: Build and Release Nim Executables
 
+# A run that a push to a feature branch starts can restore only the caches
+# saved on that branch and on the default branch, main, so the first run of
+# every branch missed them all, and every branch then saved its own copies:
+# 364 MB of Nim compiler per macOS platform. GitHub keeps 10 GB a repository
+# and then evicts the least recently used, development's included. A
+# pull_request run may also restore the caches of its base branch, so
+# feature branches run as pull requests (which target development), and only
+# development and main save caches.
+#
+# A pull_request run checks out and builds refs/pull/N/merge: the merge of the
+# branch into its base as it stands, not the branch's own head commit. That
+# merge is what is built and tested.
 on:
+  pull_request:
+    types: [opened, synchronize, reopened]
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
     branches:
-      - "**"
+      - development
+      - main
 
 env:
   NIM_VERSION: "2.4.4"
@@ -27,6 +42,14 @@ jobs:
             artifact_name: acc-windows.exe
 
     runs-on: ${{ matrix.os }}
+
+    # A pull request from development or main (the release pull request) has
+    # its head tested by that branch's own push run, which also saves the
+    # caches: its pull_request run would be a second run for the same push.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.head_ref != 'development' && github.head_ref != 'main') ||
+      github.event.pull_request.head.repo.full_name != github.repository
 
     steps:
       # Before the checkout: Git for Windows checks text files out with CRLF,
@@ -50,8 +73,15 @@ jobs:
       # first, as with the registry's markdown 0.8.8 beside the fork acc
       # requires, which needs libpcre. v3 leaves the caches saved that way, and
       # those that held installed copies of acc itself.
-      - name: Cache Nimble
-        uses: actions/cache@v6
+      #
+      # Restored in every run; saved further down, by a push to development or
+      # main only (see the top of this file). A version tag's run can read the
+      # caches of its tag and of main, the default branch: it hits when main's
+      # push run for the tagged commit, or an earlier one with the same keys,
+      # has finished saving them before the tag is pushed.
+      - name: Restore the Nimble cache
+        id: nimble
+        uses: actions/cache/restore@v6
         with:
           path: ~/.nimble
           key: ${{ runner.os }}-${{ matrix.os }}-nimble-v3-${{ hashFiles('**/*.nimble') }}
@@ -62,10 +92,10 @@ jobs:
       # when the compiler for this Nim version is there. It comes after the
       # Nimble cache on purpose: that cache hashes every .nimble file in the
       # checkout for its key, which the restored compiler would add to.
-      - name: Cache the Nim compiler (macOS)
+      - name: Restore the Nim compiler (macOS)
         id: nim-compiler
         if: runner.os == 'macOS'
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .nim_runtime
           key: ${{ matrix.os }}-${{ runner.arch }}-nim-compiler-${{ env.NIM_VERSION }}
@@ -127,6 +157,31 @@ jobs:
             echo "more than one package of the same name and version: $duplicates"
             exit 1
           fi
+
+      # After the check above, so that a Nimble directory with two copies of a
+      # package is never saved. Only a push to development or main saves, and
+      # only a key that was not restored exactly: a cache cannot be
+      # overwritten, and saves elsewhere would fill the 10 GB again.
+      - name: Save the Nimble cache
+        if: >-
+          github.event_name == 'push' &&
+          (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/main') &&
+          steps.nimble.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.nimble
+          key: ${{ steps.nimble.outputs.cache-primary-key }}
+
+      - name: Save the Nim compiler (macOS)
+        if: >-
+          runner.os == 'macOS' &&
+          github.event_name == 'push' &&
+          (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/main') &&
+          steps.nim-compiler.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .nim_runtime
+          key: ${{ steps.nim-compiler.outputs.cache-primary-key }}
 
       - name: Build executable (Linux)
         if: runner.os == 'Linux'
@@ -201,8 +256,9 @@ jobs:
           name: ${{ matrix.artifact_name }}
           path: ./${{ matrix.artifact_name }}
 
-  # Any branch builds and tests, and its binaries can be downloaded
-  # from the run; only development and tags publish a release.
+  # Every run builds and tests, and its binaries can be downloaded from the
+  # run; only development and tags publish a release. A pull_request run's
+  # ref is refs/pull/N/merge, so it never does.
   create-release:
     needs: build
     if: github.ref == 'refs/heads/development' || startsWith(github.ref, 'refs/tags/')
