@@ -1,4 +1,6 @@
-import unittest, os
+import std/[unittest, os, json, options, strutils, sequtils]
+import yaml/dom
+import accelerate/config
 suite "Config Loading Tests":
 
   test "Basic config loading":
