@@ -427,12 +427,11 @@ shows the paths routing can use.
 
 ## Older spelling
 
-Before acc 0.2, `{posts.slug}` meant what `{posts[slug]}` means now. A config
-in the old `build:` format still reads that spelling; see
-[configuration](configuration.md#older-configs). Under a current config,
+Before acc 0.2, `{posts.slug}` meant what `{posts[slug]}` means now. acc no
+longer reads configs of that time (see
+[configuration](configuration.md#older-configs)), nor that spelling:
 `{posts.slug}` looks for a collection at the path `posts.slug`, usually
 finds none, and the template is skipped with the warning above.
 
 An inner binding that named entries of the enclosing group, such as `{id}`
-in `{products.category}/{id}.mustache`, is written `{.[id]}` now. Under
-either kind of config, a bare `{id}` looks for a root collection called `id`.
+in `{products.category}/{id}.mustache`, is written `{.[id]}` now. A bare `{id}` looks for a root collection called `id`.

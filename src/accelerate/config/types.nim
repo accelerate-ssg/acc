@@ -4,16 +4,17 @@ type
     OutputRename = "rename", OutputOverwrite = "overwrite"
 
   Step* = object
-    ## Accepted and not yet implemented: `dependsOn` and `timeout` are
-    ## parsed, validated and serialized, but run_workflow.nim runs steps in
-    ## declaration order and never times one out. A config setting either is
+    ## Accepted and not yet implemented: `arguments`, `dependsOn` and
+    ## `timeout` are parsed, validated and serialized, but nothing passes
+    ## `arguments` to a step, and run_workflow.nim runs steps in declaration
+    ## order and never times one out. A config setting any of them is
     ## silently inert — on purpose, so a config written for a later version
     ## still loads, but it means neither can be relied on today.
     comment*: string
     script*: string
     command*: string
     module*: string
-    arguments*: seq[string]
+    arguments*: seq[string]      ## accepted, not yet implemented
     dependsOn*: seq[string]      ## accepted, not yet implemented
     timeout*: Option[string]     ## accepted, not yet implemented
     onFailure*: Option[string]   ## "continue" turns a failed step into a

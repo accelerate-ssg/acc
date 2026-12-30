@@ -55,18 +55,16 @@ processing so far and can add/change whatever part of the state it wants to.
 
 ### Scripts
 
-The pipeline consists of a number of Nimscript scripts that are called in
-sequence. Each of these have access to the shared state and can pull from it or
-push to it as well as execute external commands.
-
-> Nimscript steps are not implemented yet; a step that names a `.nims` script
-> fails the build. For now the pipeline is built from the steps described in
-> [configuration](docs/configuration.md#steps).
+The pipeline is a list of steps that run in sequence: built-in modules, shell
+commands and JavaScript scripts. Each of these has access to the shared state
+and can read from it or write to it, and a script can execute external
+commands. JavaScript is built into acc, so a script needs nothing installed.
+See [configuration](docs/configuration.md#steps).
 
 ### Sources
 
 The script based plugin system means that you can pull from basically anything.
-All you need is a small Nimscript plugin that interfaces Acc with whatever you
+All you need is a small script or command that interfaces Acc with whatever you
 want to use as a source.
 
 You can pull from an external API with curl, a database locally or through an
@@ -160,8 +158,8 @@ src/assets/site.css           ->  public/assets/site.css, copied as is
 
 - [Configuration](docs/configuration.md): `acc.yaml`, directories,
   workflows, conditions and steps
-- [Modules](docs/modules.md): `@copy`, `@yaml`, `@markdown`, `@liquid` and
-  `@mustache`, and their options
+- [Modules](docs/modules.md): `@copy`, `@yaml`, `@markdown`, `@liquid`,
+  `@mustache` and `@postprocess`, and their options
 - [Content](docs/content.md): how content files become the build context
 - [Routing](docs/routing.md): how template paths become pages, including one
   page per entry of a collection
@@ -174,16 +172,19 @@ src/assets/site.css           ->  public/assets/site.css, copied as is
 
 ## Development
 
-Clone then run using `nimble -d:debug -d:nimDebugDlOpen -p:src --threads:on
- --mm:orc --deepcopy:on run acc dev ../test_site`
+Clone then run using
 
-The `acc run -d ../test_site ../test_site/plugins/test.nims` part of the command
-is the binary to build/run and the arguments to it.
+```bash
+nimble -d:debug -p:src --threads:on --mm:orc run acc dev ../test_site
+```
+
+`acc` is the binary to build and run, and `dev ../test_site` the arguments to
+it. The tests, and how to run them, are listed in `CLAUDE.md`.
 
 ## Production build
 
 ```bash
-nimble build -d:release -p:src --threads:on --mm:orc --deepcopy:on
+nimble build -d:release -p:src --threads:on --mm:orc
 ```
 
 This needs Nim 2.4.4, the version in `.tool-versions`, and the nimble that
