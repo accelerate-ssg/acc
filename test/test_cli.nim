@@ -4,7 +4,7 @@ import accelerate/config
 from acc/cli import parse_command_line, overrides
 
 proc os_path(path: string): string =
-  ## A path written with `/`, as the OS writes it: with \\ on Windows.
+  ## A path written with `/`, as the OS writes it: with \ on Windows.
   path.replace('/', DirSep)
 
 # ============================================================================
@@ -48,7 +48,9 @@ suite "read_config":
     let dirs = read_config(root, "acc.yaml", Directories(destination: "out", build: "/b")).directories
     check dirs.root == root
     check dirs.src == root / "src"
-    check dirs.work == os_path("/var/work")
+    # An absolute directory in the config is kept as written, and one given
+    # as an override is normalized, which writes it with \ on Windows.
+    check dirs.work == "/var/work"
     check dirs.destination == root / "out"
     check dirs.build == os_path("/b")
     check dirs.content == ""
