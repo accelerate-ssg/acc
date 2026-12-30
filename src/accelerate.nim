@@ -9,7 +9,7 @@
 ## Use it from one thread. Nothing here ends the process, prints, or changes
 ## its environment or working directory, unless `owns_process` is set.
 
-import std/[json, os, strutils, tables, times, options]
+import std/[json, os, sequtils, sets, strutils, tables, times, options]
 
 import ./accelerate/logger
 import ./accelerate/config
@@ -17,7 +17,7 @@ import ./accelerate/state as state_module
 import ./accelerate/build_id
 import ./accelerate/change_set
 import ./accelerate/action/build
-import ./accelerate/action/internal_functions/yaml_loader
+import ./accelerate/action/internal_functions/[yaml_loader, key_stack]
 import ./accelerate/plugins/[registry, mustache_engine, liquid_engine]
 import ./accelerate/types/content_overlaps
 
@@ -170,11 +170,18 @@ proc is_own_file*(site: Site, path: string): bool =
   ## its id next to the output directory, and not a change to the site.
   site.opened.config.is_build_id_event(path)
 
-proc content_overlaps*(site: Site): ContentOverlaps {.gcsafe.} =
+proc content_overlaps*(site: Site, parse_unseen = false): ContentOverlaps {.gcsafe.} =
   ## The values in the site's context that more than one content file set,
   ## and which file's value is used, as far as the context records it:
   ## `docs/content.md` says what it cannot see. `acc dev` asks after each
   ## build. A build never does, so it costs nothing unless asked.
+  ##
+  ## With `parse_unseen`, the files whose records a build that loads only
+  ## changed content cleared are parsed again, into a context of their own that
+  ## is then dropped, and what is found there is taken for every overlap that
+  ## one of them is in. They share keys with each other only, so that is what a
+  ## full build would find. A file that cannot be read or parsed is in
+  ## `problems`, and those files stay unseen.
   let state = site.opened
   {.cast(gcsafe).}:
     var keys = initTable[string, seq[string]]()
@@ -182,3 +189,30 @@ proc content_overlaps*(site: Site): ContentOverlaps {.gcsafe.} =
       if label.startsWith("@load "):
         keys[label[6 .. ^1]] = state.loaded_key(label[6 .. ^1])
     result = state.context.find_overlaps(keys)
+    if not parse_unseen or result.unseen.len == 0: return
+    # The files this build loaded again are parsed again. Those an earlier
+    # build loaded are as they were then, and so is what was found among them.
+    let loaded = state.loaded_content.toHashSet
+    let unseen = result.unseen.filterIt(it in loaded).toHashSet
+    var group: seq[string]
+    for file in unseen:
+      let key = keys.getOrDefault(file)
+      if state.loaded_keys.anyIt(it.overlaps(key)) or file notin state.parsed_apart:
+        group.add(file)
+    state.parsed_apart = state.parsed_apart * unseen
+    state.overlaps_apart.keepItIf(it.files.allIt(it in state.parsed_apart))
+    if group.len > 0:
+      try:
+        let found = state.load_apart(group).find_overlaps(keys).overlaps
+        let parsed = group.toHashSet
+        state.overlaps_apart.keepItIf(not it.files.anyIt(it in parsed))
+        state.overlaps_apart.add(found)
+        state.parsed_apart.incl(parsed)
+      except LoadApartError as e:
+        result.problems.add((e.file, e.msg))
+        for file in group: state.parsed_apart.excl(file)
+        state.overlaps_apart.keepItIf(it.files.allIt(it in state.parsed_apart))
+    let parsed = state.parsed_apart
+    result.overlaps.keepItIf(not it.files.anyIt(it in parsed))
+    result.overlaps.add(state.overlaps_apart)
+    result.unseen.keepItIf(it notin parsed)

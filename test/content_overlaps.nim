@@ -9,6 +9,7 @@ import accelerate
 import accelerate/state as state_module
 import accelerate/types/context_store
 import accelerate/types/content_overlaps
+import accelerate/action/internal_functions/yaml_loader
 import acc/cli
 import acc/dev_server/overlaps
 import acc as command
@@ -34,11 +35,14 @@ proc write(path, content: string) =
   createDir(path.parentDir)
   writeFile(path, content)
 
-proc found(site: Site): seq[Found] =
+proc found(site: Site, parse_unseen = false): seq[Found] =
   let root = site.directories.root
-  for overlap in site.content_overlaps.overlaps:
+  for overlap in site.content_overlaps(parse_unseen).overlaps:
     result.add((overlap.path, overlap.files.mapIt(it.site_relative(root)),
                 overlap.winner.site_relative(root)))
+
+proc ordered(found: seq[Found]): seq[Found] =
+  found.sortedByIt(it.path & " " & it.files.join(" "))
 
 proc unseen(site: Site): seq[string] =
   site.content_overlaps.unseen.mapIt(it.site_relative(site.directories.root)).sorted
@@ -382,6 +386,7 @@ suite "Only acc dev looks":
     let root = make_site(@same_key & @scalar_to_mapping)
     defer: removeDir(root)
     overlap_checks = 0
+    loads_apart = 0
     var site = open_site(root)
     check not site.build().failed
     site.built(["content/a.yaml"])
@@ -392,7 +397,129 @@ suite "Only acc dev looks":
       command.build(site, Command(strategy: strategy))
       site.close()
     check overlap_checks == 0
+    check loads_apart == 0
     site = open_site(root)
     check not site.build().failed
     check site.found.len == 2
     check overlap_checks == 1
+
+suite "acc dev parses the files a rebuild loaded again":
+  setup:
+    var report: OverlapReport
+    proc said(site: Site): seq[string] =
+      let found = site.content_overlaps(parse_unseen = true)
+      for message in report.update(found, site.loaded_content, site.directories.root):
+        result.add((if message.warning: "warn: " else: "info: ") & message.text)
+      for problem in found.problems:
+        result.add("warn: " & problem_message(problem, site.directories.root))
+    template said_once(site: Site): seq[string] =
+      let words = site.said
+      words
+    proc output_of(root: string): seq[(string, string)] =
+      for file in walkDirRec(root / "public", relative = true):
+        result.add((file, readFile(root / "public" / file)))
+      result.sort
+
+  test "a value merged in place: new, unchanged, gone":
+    let site = in_flow(added_keys, full)
+    let root = site.directories.root
+    defer: removeDir(root)
+    check site.said_once.len == 0
+    write(root / "content/shop.yaml", "title: shop\nlist:\n  title: outer\n")
+    site.built(["content/shop.yaml"])
+    check site.said_once == @["warn: content/shop.yaml and content/shop/list.yaml " &
+      "both set shop.list.title; the value from content/shop/list.yaml is used"]
+    write(root / "content/shop.yaml", "title: other shop\nlist:\n  title: outer\n")
+    site.built(["content/shop.yaml"])
+    check site.said_once.len == 0
+    write(root / "content/shop/list.yaml", "title: inner, edited\n")
+    site.built(["content/shop/list.yaml"])
+    check site.said_once.len == 0
+    write(root / "content/shop.yaml", "title: shop\n")
+    site.built(["content/shop.yaml"])
+    check site.said_once ==
+      @["info: content/shop.yaml and content/shop/list.yaml no longer both set shop.list.title"]
+
+  test "two extensions: new and gone":
+    let site = in_flow(same_value, full)
+    let root = site.directories.root
+    defer: removeDir(root)
+    check site.said_once.len == 0
+    write(root / "content/a.yaml", "title: different\n")
+    site.built(["content/a.yaml"])
+    check site.said_once == @["warn: content/a.json and content/a.yaml both set " &
+      "a.title; the value from content/a.yaml is used"]
+    write(root / "content/a.json", "{\"title\": \"changed too\"}")
+    site.built(["content/a.json"])
+    check site.said_once.len == 0
+    write(root / "content/a.json", "{\"title\": \"different\"}")
+    site.built(["content/a.json"])
+    check site.said_once == @["info: content/a.json and content/a.yaml no longer both set a.title"]
+
+  test "after rebuilds, what a full build of the same content finds":
+    for files in [@same_key, @nested_scalar, @scalar_to_mapping, @other_keys,
+                  @shorter_list, @as_long_list, @added_keys, @same_value]:
+      let expected = overlaps_in(files, full).ordered
+      for flow in Flow:
+        checkpoint $files & " " & $flow
+        let site = in_flow(files, flow)
+        check site.found(parse_unseen = true).ordered == expected
+        check site.content_overlaps(parse_unseen = true).unseen.len == 0
+        removeDir(site.directories.root)
+    # And over several rebuilds, with an overlap that is not one of the files'.
+    let site = in_flow(@nested_scalar & @same_key & @[("b.yaml", "x: 1\n")], full)
+    let root = site.directories.root
+    defer: removeDir(root)
+    for (name, text) in [("shop/list.yaml", "title: second\n"), ("a.json", "{\"title\": 2}"),
+                         ("b.yaml", "x: 2\n"), ("shop.yaml", "list:\n  title: [x]\n"),
+                         ("shop.yaml", "list:\n  title: back\n")]:
+      write(root / "content" / name, text)
+      site.built(["content/" & name])
+      let fresh = createTempDir("acc_overlaps_fresh", "").expandFilename
+      copyDir(root / "content", fresh / "content")
+      copyDir(root / "src", fresh / "src")
+      copyFile(root / "acc.yaml", fresh / "acc.yaml")
+      let full_site = open_site(fresh)
+      check not full_site.build().failed
+      checkpoint name & ": " & text
+      check site.found(parse_unseen = true).ordered == full_site.found.ordered
+      removeDir(fresh)
+
+  test "a file that no longer parses is reported, and nothing else changes":
+    let site = in_flow(nested_scalar, full)
+    let root = site.directories.root
+    defer: removeDir(root)
+    check site.said_once.len == 1
+    site.built(["content/shop.yaml"])
+    # Saved after the build that loaded it, before acc dev asked.
+    write(root / "content/shop.yaml", "list: [unclosed\n")
+    let words = site.said_once
+    check words.len == 1
+    check words[0].startsWith("warn: Could not parse content/shop.yaml again to look for " &
+      "values that other content files set too: ")
+    let found = site.content_overlaps(parse_unseen = true)
+    check found.unseen.len == 2
+    write(root / "content/shop.yaml", "list:\n  title: outer\n")
+    site.built(["content/shop.yaml"])
+    check site.said_once.len == 0
+
+  test "the context, the cache and the output are as they were":
+    let site = in_flow(@nested_scalar & @same_key, full)
+    let root = site.directories.root
+    defer: removeDir(root)
+    site.built(["content/shop.yaml"])
+    let
+      context = $site.context
+      cache = readFile(root / "work/context.cache")
+      output = output_of(root)
+      records = site.state.context.arena.accesses.len
+      loaded = site.loaded_content
+    loads_apart = 0
+    check site.found(parse_unseen = true).len == 2
+    # shop.yaml and shop/list.yaml, which share its key; not a.json or a.yaml.
+    check loads_apart == 2
+    check $site.context == context
+    check readFile(root / "work/context.cache") == cache
+    check output_of(root) == output
+    check site.state.context.arena.accesses.len == records
+    check site.loaded_content == loaded

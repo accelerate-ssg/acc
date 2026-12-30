@@ -166,12 +166,18 @@ writes over a loaded value.
 What it cannot see:
 
 - Two files that give the same value. Nothing is lost, so nothing is said.
-- Values merged value by value, once a rebuild has loaded one of their files
-  again. A rebuild that loads a file loads every file that shares its key,
-  and then no longer knows which of them wrote a value that both have. Such
-  an overlap is not said to be gone, and a new one of this kind is not seen,
-  until `acc dev` is started again. A value that the later file replaced
-  whole, of another kind or with other keys, is seen in every build.
+- What scripts and `@markdown` do to the values: they are read as the files
+  have them.
+
+A rebuild loads the changed file again, and every file that shares a key
+with it, and keeps no record of which of them wrote a value that both have.
+So `acc dev` parses those files once more, on their own, after the browser
+has been told to reload. On a large site that is about as long as loading
+them was: a file at a key that thousands of files sit below, such as
+`catalog.yaml` beside `catalog/`, has them all parsed again on each change.
+If one of them no longer parses by then, `acc dev` says so, and says nothing
+about what that file overlaps until it parses again; the build and the
+server carry on.
 
 ## Names to avoid
 
