@@ -55,7 +55,7 @@ suite "Arena loading - bindPath":
     var ctx = newContextStore()
     let node = load_file(ctx.arena, "title: Post\n", "content/posts/first.yaml")
     ctx.bindPath(["posts", "first"], node)
-    check ctx.getPath(["posts", "first", "title"]) == %"Post"
+    check ctx.read(["posts", "first", "title"]) == %"Post"
     # The bound node is the loaded node itself, not a copy.
     check ctx.arena.objGet(ctx.arena.objGet(ctx.root, "posts"), "first") == node
 
@@ -73,7 +73,7 @@ suite "Arena loading - bindPath":
     ctx.bindPath(["f"], first)
     let second = load_file(ctx.arena, "v: 2\n", "content/f.yaml")
     ctx.bindPath(["f"], second)
-    check ctx.getPath(["f", "v"]) == %2
+    check ctx.read(["f", "v"]) == %2
 
 suite "Arena loading - origin chaining":
   test "a computed rewrite chains back to the loaded origin":
@@ -84,7 +84,7 @@ suite "Arena loading - origin chaining":
 
     let computed = ctx.arena.registerOrigin(sfComputed, "@markdown")
     ctx.arena.pushOrigin(computed)
-    ctx.setAccPath(["page", "body-markdown"], %"<p>rendered</p>")
+    ctx.arena.objSet(node, "body-markdown", ctx.arena.newStr("<p>rendered</p>"))
     ctx.arena.popOrigin()
 
     let leaf = ctx.arena.objGet(node, "body-markdown")
@@ -102,7 +102,7 @@ suite "Arena loading - origin chaining":
     ctx.bindPath(["untagged"], plain)
     let computed = ctx.arena.registerOrigin(sfComputed, "@markdown")
     ctx.arena.pushOrigin(computed)
-    ctx.setAccPath(["fresh"], %"<p>new</p>")
+    ctx.arena.objSet(ctx.root, "fresh", ctx.arena.newStr("<p>new</p>"))
     ctx.arena.popOrigin()
     let leaf = ctx.arena.objGet(ctx.root, "fresh")
     check ctx.arena.originHistory(leaf).len == 1
@@ -128,8 +128,8 @@ suite "Arena loading - yaml_loader run":
   test "content loads under the configured prefix":
     let step = state.setupSite()
     yaml_loader.run(step, state)
-    check state.context.getPath(["pages", "index", "title"]) == %"Home"
-    check state.context.getPath(["pages", "about", "title"]) == %"About"
+    check state.context.read(["pages", "index", "title"]) == %"Home"
+    check state.context.read(["pages", "about", "title"]) == %"About"
 
   test "a second run does not stack the prefix":
     let step = state.setupSite()
@@ -137,15 +137,15 @@ suite "Arena loading - yaml_loader run":
     yaml_loader.run(step, state)
     # The regression doubled the prefix: pages.pages.index. A rerun must
     # land in the same place as the first.
-    check state.context.getPath(["pages", "index", "title"]) == %"Home"
-    check state.context.getPath(["pages", "pages"]) == newJNull()
+    check state.context.read(["pages", "index", "title"]) == %"Home"
+    check state.context.read(["pages", "pages"]) == newJNull()
 
   test "runs without a prefix stay at the top level":
     let step = state.setupSite()
     step.extraConfig.delete("context_path_prefix")
     yaml_loader.run(step, state)
     yaml_loader.run(step, state)
-    check state.context.getPath(["index", "title"]) == %"Home"
+    check state.context.read(["index", "title"]) == %"Home"
 
 suite "Arena loading - reload precision":
   test "editing one value in a file invalidates only its readers":
@@ -189,7 +189,7 @@ suite "Arena loading - reload precision":
     check pageFirst in stale
     check pageSecond notin stale
     check router notin stale
-    check state.context.getPath(["posts"]) == %*[
+    check state.context.read(["posts"]) == %*[
       {"slug": "first", "title": "Renamed"},
       {"slug": "second", "title": "Two"},
     ]

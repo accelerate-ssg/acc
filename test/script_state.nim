@@ -37,9 +37,9 @@ suite "the state a script sees":
   test "read-only unless asked":
     check host.write == nil
     new_state_host(ctx, writable = true).write(%*{"site": {"name": "B"}, "new": [1]})
-    check ctx.getPath(["site", "name"]) == %"B"
-    check ctx.getPath(["site", "year"]) == %2026
-    check ctx.getPath(["new"]) == %[1]
+    check ctx.read(["site", "name"]) == %"B"
+    check ctx.read(["site", "year"]) == %2026
+    check ctx.read(["new"]) == %[1]
 
 suite "pages a script makes stale":
   const content = "/site/content/data.yaml"

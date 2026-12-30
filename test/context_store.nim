@@ -15,105 +15,23 @@ import arena_context_store
 # --- Harness ---
 
 type
-  OpKind = enum opAcc, opPlain
   Op = object
-    kind: OpKind
     keys: seq[string]
     value: JsonNode
 
-proc acc(path: string, value: JsonNode): Op =
-  ## A dotted-path write, as markdown_renderer issues them via state{path}=.
-  Op(kind: opAcc, keys: path.split('.'), value: value)
-
-proc accKeys(keys: seq[string], value: JsonNode): Op =
-  Op(kind: opAcc, keys: keys, value: value)
-
 proc plain(keys: seq[string], value: JsonNode): Op =
   ## A plain-atom write, as loading a content file makes.
-  Op(kind: opPlain, keys: keys, value: value)
+  Op(keys: keys, value: value)
 
 proc run(ops: openArray[Op]): ContextStore =
   result = newContextStore()
-  for op in ops:
-    case op.kind
-    of opAcc: result.setAccPath(op.keys, op.value)
-    of opPlain: result.load(op.keys, op.value)
+  for op in ops: result.load(op.keys, op.value)
 
 template checkTree(ops: openArray[Op], expected: string) =
   ## The store leaves the tree the old implementations left, as JSON text.
   check $run(ops).toJson == expected
 
 # --- Write parity ---
-
-suite "ContextStore - Acc-path write parity":
-  test "simple dotted paths":
-    checkTree([
-      acc("site.name", %"Accodeing"),
-      acc("site.domain", %"accodeing.com"),
-      acc("counter", %42),
-    ], """{"site":{"name":"Accodeing","domain":"accodeing.com"},"counter":42}""")
-
-  test "overwrite and sibling":
-    checkTree([
-      acc("a.b", %1),
-      acc("a.b", %2),
-      acc("a.c", %3),
-      acc("a", %"flattened"),
-    ], """{"a":"flattened"}""")
-
-  test "leading dot yields an empty atom that is skipped":
-    checkTree([
-      acc(".pages.home", %"content"),
-      acc(".pages.about", %"other"),
-    ], """{"pages":{"home":"content","about":"other"}}""")
-
-  test "array index syntax on intermediate atoms":
-    checkTree([
-      acc("posts[0].title", %"first"),
-      acc("posts[0].body", %"hello"),
-      acc("posts[1].title", %"second"),
-    ], """{"posts":[{"title":"first","body":"hello"},{"title":"second"}]}""")
-
-  test "array index past the end pads with nulls":
-    checkTree([
-      acc("sparse[3].x", %1),
-    ], """{"sparse":[null,null,null,{"x":1}]}""")
-
-  test "array index as the last atom appends":
-    checkTree([
-      acc("list[0]", %"a"),
-      acc("list[1]", %"b"),
-      acc("list[5]", %"padded"),
-    ], """{"list":["a","b",null,null,null,"padded"]}""")
-
-  test "bare brackets use the enclosing node's length as index":
-    # The old implementation resolved `key[]` against the length of the
-    # node ENCLOSING the array — a quirk, ported faithfully.
-    checkTree([
-      acc("a", %1),
-      acc("b", %2),
-      accKeys(@["list[]"], %"appended"),
-      accKeys(@["list[]"], %"again"),
-    ], """{"a":1,"b":2,"list":[null,null,"appended","again"]}""")
-
-  test "deep vivification":
-    checkTree([
-      acc("a.b.c.d.e.f", %"deep"),
-    ], """{"a":{"b":{"c":{"d":{"e":{"f":"deep"}}}}}}""")
-
-  test "mixed arrays and objects":
-    checkTree([
-      acc("blog.posts[0].tags[0]", %"nim"),
-      acc("blog.posts[0].tags[1]", %"arena"),
-      acc("blog.posts[1].tags[0]", %"other"),
-      acc("blog.title", %"The Blog"),
-    ], """{"blog":{"posts":[{"tags":["nim","arena"]},{"tags":["other"]}],"title":"The Blog"}}""")
-
-  test "structured values pass through unchanged":
-    checkTree([
-      acc("config", %*{"nested": {"deep": [1, 2, {"k": "v"}]}, "flag": true}),
-      acc("config.extra", %"added below a loaded subtree"),
-    ], """{"config":{"nested":{"deep":[1,2,{"k":"v"}]},"flag":true,"extra":"added below a loaded subtree"}}""")
 
 suite "ContextStore - Plain-path write parity":
   test "single atom, as a content file at the top level":
@@ -139,62 +57,11 @@ suite "ContextStore - Plain-path write parity":
       plain(@["weird[0]"], %"literal key"),
     ], """{"weird[0]":"literal key"}""")
 
-  test "interleaved plain and acc writes":
-    checkTree([
-      plain(@["site"], %*{"name": "x"}),
-      acc("site.tagline", %"welcome"),
-      plain(@["site", "name"], %"y"),
-      acc("posts[0].title", %"t"),
-      plain(@["posts"], %"clobbered"),
-    ], """{"site":{"name":"y","tagline":"welcome"},"posts":"clobbered"}""")
-
-# --- Read parity ---
-
-suite "ContextStore - Read parity":
-  proc populated(): ContextStore =
-    run([
-      acc("site.name", %"Accodeing"),
-      acc("site.empty", newJNull()),
-      acc("posts[0].title", %"first"),
-      acc("num", %7),
-    ])
-
-  template checkRead(keys: seq[string], expected: string) =
-    check $populated().getPath(keys) == expected
-
-  test "hit on a scalar":
-    checkRead(@["site", "name"], """"Accodeing"""")
-
-  test "hit on a subtree materializes it":
-    checkRead(@["site"], """{"name":"Accodeing","empty":null}""")
-
-  test "miss yields null":
-    checkRead(@["site", "missing"], """null""")
-    checkRead(@["nowhere", "at", "all"], """null""")
-
-  test "descending through a scalar yields null":
-    checkRead(@["num", "deeper"], """null""")
-
-  test "stored null yields null":
-    checkRead(@["site", "empty"], """null""")
-
-  test "array syntax is not interpreted on reads":
-    checkRead(@["posts[0]", "title"], """null""")
-
-  test "empty key is not skipped on reads":
-    checkRead(@["", "site"], """null""")
-
-  test "read returns a copy, not a view":
-    let store = populated()
-    let snapshot = store.getPath(@["site"])
-    snapshot["name"] = %"mutated"
-    check store.getPath(@["site", "name"]) == %"Accodeing"
-
 suite "ContextStore - toJson":
   test "whole-tree materialization matches the reference":
     checkTree([
-      acc("a.b", %1),
-      acc("list[2]", %"x"),
+      plain(@["a"], %*{"b": 1}),
+      plain(@["list"], %*[nil, nil, "x"]),
       plain(@["k.with.dots"], %true),
     ], """{"a":{"b":1},"list":[null,null,"x"],"k.with.dots":true}""")
 
@@ -204,10 +71,8 @@ suite "ContextStore - toJson":
 suite "ContextStore - Script write-back":
   proc seeded(): ContextStore =
     result = newContextStore()
-    result.setAccPath(["site", "name"], %"Accodeing")
-    result.setAccPath(["site", "visits"], %10)
-    result.setAccPath(["tags[0]"], %"a")
-    result.setAccPath(["tags[1]"], %"b")
+    result.load(["site"], %*{"name": "Example Shop", "visits": 10})
+    result.load(["tags"], %*["a", "b"])
 
   test "scalar change is applied in place":
     let store = seeded()
@@ -262,7 +127,7 @@ suite "ContextStore - Script write-back":
     var snapshot = store.toJson
     snapshot.delete("tags")
     store.applyScriptChanges(snapshot)
-    check store.getPath(["tags", "", ""]) == newJNull()  # shape unchanged below
+    check store.read(["tags", "", ""]) == newJNull()  # shape unchanged below
     check store.toJson.hasKey("tags")
 
   test "nil and non-object snapshots are ignored":
@@ -291,7 +156,7 @@ suite "ContextStore - Consumers":
 
     # A reader consumer touches the loaded value.
     let reader = store.track("@page f.html")
-    discard store.getPath(["f", "v"])
+    discard store.read(["f", "v"])
     store.untrack()
 
     # The reader is stale when the file's loader rewrites its nodes.
@@ -314,10 +179,10 @@ suite "ContextStore - Consumers":
     store.untrack()
 
     let readerA = store.track("@page a.html")
-    discard store.getPath(["a", "v"])
+    discard store.read(["a", "v"])
     store.untrack()
     let readerB = store.track("@page b.html")
-    discard store.getPath(["b", "v"])
+    discard store.read(["b", "v"])
     store.untrack()
 
     discard store.track("@load a.yaml")
@@ -395,7 +260,7 @@ suite "ContextStore - mergePath":
     ])
     check store.lookupPath(["posts"]) == posts           # array survived
     check store.arena.arrGet(posts, 1) != secondPost     # slot rebound
-    check store.getPath(["posts"]) == %*[
+    check store.read(["posts"]) == %*[
       {"slug": "first", "title": "One"},
       {"slug": "second", "title": "Two", "draft": true},
     ]
@@ -405,13 +270,13 @@ suite "ContextStore - mergePath":
     let site = store.lookupPath(["site"])
     store.load(["site"], %*{"renamed": "Test"})
     check store.lookupPath(["site"]) != site
-    check store.getPath(["site"]) == %*{"renamed": "Test"}
+    check store.read(["site"]) == %*{"renamed": "Test"}
 
   test "reordered keys rebind, so a fresh build is indistinguishable":
     let store = newContextStore()
     store.load(["cfg"], %*{"a": 1, "b": 2})
     store.load(["cfg"], %*{"b": 2, "a": 1})
-    check store.getPath(["cfg"]) == %*{"b": 2, "a": 1}
+    check store.read(["cfg"]) == %*{"b": 2, "a": 1}
     var keys: seq[string] = @[]
     for key, val in objPairs(store.arena, store.lookupPath(["cfg"])):
       keys.add(key)
@@ -420,12 +285,12 @@ suite "ContextStore - mergePath":
   test "a shrunk array rebinds":
     let store = seededPosts()
     store.load(["posts"], %*[{"slug": "first", "title": "One"}])
-    check store.getPath(["posts"]) == %*[{"slug": "first", "title": "One"}]
+    check store.read(["posts"]) == %*[{"slug": "first", "title": "One"}]
 
   test "a fresh path simply binds":
     let store = newContextStore()
     store.load(["brand", "new"], %*{"v": 1})
-    check store.getPath(["brand", "new", "v"]) == %1
+    check store.read(["brand", "new", "v"]) == %1
 
 suite "ContextStore - Cache":
   let cache_file = getTempDir() / "acc_context_cache_test" / "context.cache"
@@ -445,7 +310,7 @@ suite "ContextStore - Cache":
     let loaded = loadCache(path)
     check loaded.isSome
     check loaded.get.stamp == stamp
-    check loaded.get.store.getPath(["site", "name"]) == %"Cached"
+    check loaded.get.store.read(["site", "name"]) == %"Cached"
     # Consumer identities survive: same label, same id.
     check loaded.get.store.consumer("@page index.html") ==
       store.consumer("@page index.html")
@@ -568,7 +433,7 @@ suite "ContextStore - rebinds retire old subtrees":
     store.unbindPath(["posts", "b"])
     store.untrack()
     check store.lookupPath(["posts", "b"]) == InvalidNodeId
-    check store.getPath(["posts"]) == %*{"a": {"title": "A"}}
+    check store.read(["posts"]) == %*{"a": {"title": "A"}}
     check lister in store.arena.invalidatedBy(store.consumer("@load posts/b.yaml"))
 
   test "unbinding a path that does not exist changes nothing":
@@ -576,4 +441,4 @@ suite "ContextStore - rebinds retire old subtrees":
     store.load(["posts", "a"], %*{"title": "A"})
     store.unbindPath(["posts", "missing"])
     store.unbindPath(["nothing", "here"])
-    check store.getPath(["posts"]) == %*{"a": {"title": "A"}}
+    check store.read(["posts"]) == %*{"a": {"title": "A"}}
