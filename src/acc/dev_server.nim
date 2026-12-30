@@ -47,11 +47,13 @@ proc report_overlaps() {.gcsafe.} =
   ## Warn about values that more than one content file set: all of them after
   ## the first build, those that are new and say which are gone after another.
   {.cast(gcsafe).}:
-    for message in overlap_report.update(site.content_overlaps,
-                                         site.loaded_content,
+    let found = site.content_overlaps(parse_unseen = true)
+    for message in overlap_report.update(found, site.loaded_content,
                                          site.directories.root):
       if message.warning: warn message.text
       else: info message.text
+    for problem in found.problems:
+      warn problem_message(problem, site.directories.root)
 
 proc generate_id() : string =
   result = ""
@@ -277,8 +279,9 @@ proc rebuild(changed, removed: seq[string]) {.gcsafe.} =
       error "Rebuild failed: ", built.message
       error "Serving the previous build; fix the error and save to rebuild."
     else:
-      report_overlaps()
       broadcast_reload()
+      # After the reload: parsing files again can take a while.
+      report_overlaps()
     set_parsing_context(old_parsing_context)
 
 proc watch_for_changes(channel: ptr Channel[Event]) {.async.} =
