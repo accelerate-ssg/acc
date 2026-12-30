@@ -38,8 +38,27 @@ for line in lines(frozen_file):
   frozen[entry["key"].getStr] = entry["value"].getStr
 
 proc matches_frozen(key, value: string): bool =
-  ## Whether `value` is what was frozen for `key`.
-  key in frozen and frozen[key] == value
+  ## Whether `value` is what was frozen for `key`. When it is not, what
+  ## differs is printed, field by field where both are JSON objects.
+  result = key in frozen and frozen[key] == value
+  if result: return
+  if key notin frozen:
+    echo "    nothing frozen for ", key, ": ", value
+    return
+  try:
+    let was = parseJson(frozen[key])
+    let now = parseJson(value)
+    if was.kind == JObject and now.kind == JObject:
+      for field, before in was:
+        let after = now{field}
+        if after == nil or $after != $before:
+          echo "    ", key, " ", field, "\n      frozen: ", before,
+               "\n      actual: ", after
+      for field, after in now:
+        if field notin was: echo "    ", key, " ", field, " not frozen: ", after
+      return
+  except JsonParsingError: discard
+  echo "    ", key, "\n      frozen: ", frozen[key], "\n      actual: ", value
 
 proc outcome_text(o: Outcome): string =
   ## The tree as JSON text, which tells -0.0 from 0.0 and 1 from 1.0, or the
@@ -231,8 +250,9 @@ proc fnv(text: string): string =
   h.toHex.toLowerAscii
 
 proc local(label, dir: string): string =
-  ## A label without the temporary directory, which differs between machines.
-  label.replace(dir & "/", "")
+  ## A label without the temporary directory, which differs between machines,
+  ## and is followed by \\ on Windows.
+  label.replace(dir & "/", "").replace(dir & DirSep, "")
 
 proc paths(ctx: ContextStore): Table[NodeId, string] =
   ## Every node reachable from the root, or from the detached objects, by its
