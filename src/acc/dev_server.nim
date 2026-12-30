@@ -25,7 +25,7 @@ import ../accelerate/logger
 import ../accelerate/portable_path
 import ./fswatch
 
-import ./dev_server/[forwards, mime_types]
+import ./dev_server/[forwards, mime_types, overlaps]
 
 const
   reload_script = static_read "dev_server/force_reload.js"
@@ -39,6 +39,19 @@ var clients: seq[tuple[id: string, socket: WebSocket]]
 
 var site: Site
   ## The site being served, as above.
+
+var overlap_report: OverlapReport
+  ## The overlaps of content files reported so far, as above.
+
+proc report_overlaps() {.gcsafe.} =
+  ## Warn about values that more than one content file set: all of them after
+  ## the first build, those that are new and say which are gone after another.
+  {.cast(gcsafe).}:
+    for message in overlap_report.update(site.content_overlaps,
+                                         site.loaded_content,
+                                         site.directories.root):
+      if message.warning: warn message.text
+      else: info message.text
 
 proc generate_id() : string =
   result = ""
@@ -264,6 +277,7 @@ proc rebuild(changed, removed: seq[string]) {.gcsafe.} =
       error "Rebuild failed: ", built.message
       error "Serving the previous build; fix the error and save to rebuild."
     else:
+      report_overlaps()
       broadcast_reload()
     set_parsing_context(old_parsing_context)
 
@@ -393,6 +407,8 @@ proc dev_server*( served: Site, port: Option[int] ) =
   if built.failed:
     error "Initial build failed: ", built.message
     error "Serving what rendered; fix the error and save to rebuild."
+  else:
+    report_overlaps()
 
   var channel: Channel[Event]
   channel.open()
