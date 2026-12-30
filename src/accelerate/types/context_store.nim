@@ -530,11 +530,11 @@ proc applyScriptChanges*(ctx: ContextStore, j: JsonNode,
   ## untouched subtrees keep their NodeIds; kind changes and shrunken
   ## arrays rebind wholesale. Keys the script deleted linger, matching
   ## how re-loading a shrunken content file has always behaved.
-  if j == nil or j.kind != JObject:
-    return
   ##
   ## The nodes it makes carry `origin`, when one is given: the script's own,
   ## so that a value converted from one of them records what it replaced.
+  if j == nil or j.kind != JObject:
+    return
   proc apply() =
     if origin != InvalidOriginId: ctx.arena.pushOrigin(origin)
     try:
