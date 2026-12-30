@@ -484,6 +484,29 @@ suite "Reconciling arena to arena, as the JsonNode path did":
       check_sequence("random " & $round, [("a.yaml", versions[0]), ("a/b.yaml", versions[1]),
                                           ("c.json", versions[2])])
 
+suite "Content files load in the order of their paths":
+  test "not in the order they were made in, which the filesystem may keep":
+    var p = new_pair("order")
+    # Made against the order of their paths, and the order of their names
+    # against that of their keys: `b.yaml` before `b/c.yaml`, but `b-x.yaml`
+    # before `b.yaml`, since - is below . and /.
+    for (file, text) in [("z.yaml", "z: 1\n"), ("posts/z.yaml", "title: z\n"),
+                         ("b/c.yaml", "from: b/c\n"), ("posts/a.yaml", "title: a\n"),
+                         ("b.yaml", "c: {from: b, only: b}\nd: 1\n"),
+                         ("posts/m.json", "{\"title\": \"m\"}"), ("b-x.yaml", "x: 1\n"),
+                         ("a.yaml", "a: 1\n")]:
+      p.write(file, text)
+    p.load()
+    let tree = p.state.context.toJson
+    var top, posts: seq[string]
+    for key, _ in tree: top.add(key)
+    for key, _ in tree["posts"]: posts.add(key)
+    check top == @["a", "b-x", "b", "posts", "z"]
+    check posts == @["a", "m", "z"]
+    # b/c.yaml comes after b.yaml, and replaces what b.yaml had at b.c.
+    check tree["b"]["c"] == %*{"from": "b/c"}
+    check tree["b"]["d"] == %1
+
 suite "Loading a file is all or nothing, and an unchanged one changes nothing":
   type Snapshot = object
     nodes: int
