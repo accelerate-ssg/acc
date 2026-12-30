@@ -81,25 +81,25 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --passC:-Wno-incompatible-pointer-types
+          nimble build -p:src --threads:on --mm:orc -d:release --passC:-Wno-incompatible-pointer-types
 
       - name: Build executable (macOS ARM64)
         if: matrix.os == 'macos-latest'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --cpu:arm64
+          nimble build -p:src --threads:on --mm:orc -d:release --cpu:arm64
 
       - name: Build executable (macOS x86)
         if: matrix.os == 'macos-15-intel'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --cpu:amd64
+          nimble build -p:src --threads:on --mm:orc -d:release --cpu:amd64
 
       - name: Build executable (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc --deepcopy:on -d:release --passC:-Wno-incompatible-pointer-types --passL:-static
+          nimble build -p:src --threads:on --mm:orc -d:release --passC:-Wno-incompatible-pointer-types --passL:-static
 
       - name: Check the exe imports only system DLLs (Windows)
         if: runner.os == 'Windows'
@@ -119,7 +119,7 @@ jobs:
                        src/accelerate/page_context.nim test/render_paths.nim \
                        test/path_router_spec.nim test/change_sets.nim \
                        test/output_modes.nim test/build_ids.nim; do
-            nim c -r --hints:off -p:src --threads:on --mm:orc --deepcopy:on \
+            nim c -r --hints:off -p:src --threads:on --mm:orc \
               --passC:-Wno-incompatible-pointer-types --passL:-static "$suite"
           done
 
@@ -135,7 +135,7 @@ jobs:
           if [ "${{ runner.os }}" = "Windows" ]; then
             flags+=(--passL:-static)
           fi
-          nim c -r --hints:off -p:src --threads:on --mm:orc --deepcopy:on \
+          nim c -r --hints:off -p:src --threads:on --mm:orc \
             ${flags[@]+"${flags[@]}"} src/accelerate/script/engine.nim
 
       - name: Check what the library imports
