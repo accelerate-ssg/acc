@@ -18,6 +18,13 @@ nimble build -d:release -p:src --threads:on --mm:orc
 # runs them one after another
 ACC=./acc test/run_all.sh
 
+# The same, linking the prebuilt QuickJS library of the pinned quickjs release
+# instead of compiling the engine (`release` for a -d:release build). Without
+# -d:quickjsLib nothing changes. tools/fetch_quickjs.sh documents its exit
+# codes and --refresh-sums, which updates tools/quickjs.sha256 for a new pin
+ACC=./acc test/run_all.sh -d:quickjsLib="$(tools/fetch_quickjs.sh dev libs)"
+nimble build -d:release -p:src --threads:on --mm:orc -d:quickjsLib="$(tools/fetch_quickjs.sh release libs)"
+
 # One test at a time (inline unit tests in source files)
 nim c -r -p:src --threads:on --mm:orc src/accelerate/types/render_state/file_router.nim
 nim c -r -p:src --threads:on --mm:orc src/accelerate/types/render_state/file_list.nim

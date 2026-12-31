@@ -194,6 +194,19 @@ passed to every `nim` call. CI runs it on Linux, macOS and Windows, and a
 release waits for it. One file runs on its own with
 `nim c -r -p:src --threads:on --mm:orc <file>`, as listed in `CLAUDE.md`.
 
+Without further options the QuickJS engine is compiled from C into every
+program that uses it, some 8 s of processor time each. `tools/fetch_quickjs.sh`
+downloads the prebuilt library from the release of the pinned quickjs package
+and checks it against `tools/quickjs.sha256`; `-d:quickjsLib` links it instead:
+
+```bash
+test/run_all.sh -d:quickjsLib="$(tools/fetch_quickjs.sh dev libs)"
+```
+
+`dev` is the library for development builds and the tests, `release` the one
+for `-d:release`. CI does this, and compiles the engine in, with a warning, when
+the download fails. Without `-d:quickjsLib` nothing changes.
+
 ## Production build
 
 ```bash
