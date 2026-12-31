@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   binary in `ACC`, the smoke site, and says which failed. New test files are
   found without editing it. CI runs it on Linux, macOS (ARM and Intel) and
   Windows, and a release is made only when it passes everywhere.
+- `test/run_all.sh` compiles and runs the test files one per core at a time,
+  each with a temporary directory of its own, and still reports them in order.
+  `JOBS` sets how many run at once; `JOBS=1` runs them one after another.
 - `acc dev` warns when more than one content file sets the same value, such
   as `shop.yaml` with a `list:` key and `shop/list.yaml`, naming the files
   and the one whose value is used. After a rebuild it warns about new ones
