@@ -17,10 +17,15 @@
 #
 # A failure does not stop the run: each file gets a line, a failed one its
 # whole output, and the exit code is 1 if anything failed. Binaries, caches
-# and logs go to one temporary directory, and each file gets a directory of
-# its own there as TMPDIR (TMP and TEMP on Windows), so tests running at once,
-# or two runs on one machine, do not share the folders some tests give fixed
-# names.
+# and logs go to one temporary directory. The C and objects go to a cache per
+# slot, which every file that slot compiles uses in turn: the files generate
+# nearly the same C, so nim recompiles only what differs, and the objects of
+# the bundled QuickJS stay valid, as their compile command names the cache
+# path. A slot starts a file only once its last has finished, so a cache is
+# never used by two compiles at once, which would corrupt it. Each file still
+# gets its own binary and log, and a directory of its own as TMPDIR (TMP and
+# TEMP on Windows), so tests running at once, or two runs on one machine, do
+# not share the folders some tests give fixed names.
 set -uo pipefail
 
 # A relative ACC is the caller's, not the repository's.
@@ -130,14 +135,14 @@ name_of() {
 
 # Compiles and runs one file, then writes its exit code to $work/status.
 # The status file appears whole, by a rename, so a poll never reads half.
-run_one() {  # file, nim options...
-  local file="$1" name status
-  shift
+run_one() {  # file, slot, nim options...
+  local file="$1" slot="$2" name status
+  shift 2
   name="$(name_of "$file")"
   use_tmp "$name"
   # The working tree is left as it was: the binary and the C go to $work.
   nim c -r --hints:off -p:src --threads:on --mm:orc \
-    --nimcache:"$(native "$work/cache/$name")" \
+    --nimcache:"$(native "$work/cache/slot_$slot")" \
     -o:"$(native "$work/bin/$name$exe")" \
     ${parallel_build[@]+"${parallel_build[@]}"} "$@" "$file" \
     > "$work/log/$name" 2>&1
@@ -146,23 +151,34 @@ run_one() {  # file, nim options...
   mv "$work/status/$name.part" "$work/status/$name"
 }
 
-# Starts files while fewer than $jobs run, and reports them in list order as
-# each is done. bash 3.2 has no `wait -n`, so this polls the status files.
+# Runs the files in $jobs slots and reports them in list order as each is
+# done. A slot takes its next file only once its last one has written its
+# status, compile and run both over, so no two compiles share a cache.
+# running[slot] is the index of the file in it, or -1. bash 3.2 has no
+# `wait -n`, so this polls the status files.
 start=$SECONDS
 started=0
 reported=0
 total=${#files[@]}
+running=()
+slot=0
+while [ "$slot" -lt "$jobs" ]; do running[slot]=-1; slot=$((slot + 1)); done
 while [ "$reported" -lt "$total" ]; do
   # A file that is done frees its slot whether or not it is reported yet, so
   # a slow file early in the list does not hold up the rest.
-  finished=$(ls "$work/status" | grep -vc '\.part$')
-  while [ "$started" -lt "$total" ] && [ "$((started - finished))" -lt "$jobs" ]; do
-    run_one "${files[$started]}" "$@" &
-    started=$((started + 1))
+  slot=0
+  while [ "$slot" -lt "$jobs" ] && [ "$started" -lt "$total" ]; do
+    index=${running[slot]}
+    if [ "$index" -lt 0 ] || [ -f "$work/status/$(name_of "${files[index]}")" ]; then
+      run_one "${files[started]}" "$slot" "$@" &
+      running[slot]=$started
+      started=$((started + 1))
+    fi
+    slot=$((slot + 1))
   done
-  name="$(name_of "${files[$reported]}")"
+  name="$(name_of "${files[reported]}")"
   if [ -f "$work/status/$name" ]; then
-    report "${files[$reported]}" "$(cat "$work/status/$name")" "$work/log/$name"
+    report "${files[reported]}" "$(cat "$work/status/$name")" "$work/log/$name"
     reported=$((reported + 1))
   else
     sleep 0.2
