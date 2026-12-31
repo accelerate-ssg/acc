@@ -1,6 +1,11 @@
-# PLACEHOLDER: these are the sums of two libraries built locally on one Mac
-# before quickjs 0.2.0 was released, not those of the release. Replace them
-# before this is merged, with tools/fetch_quickjs.sh --refresh-sums once the
-# v0.2.0 release exists; until then every CI download fails its check.
-3361f3dfd77ed58a17c34da1a34efc99c018a25b2de6d11f44a7828f9609dfb7  libquickjs-0.2.0-macos-arm64-dev.a
-eaa49af6bacc4e98daa27b192d4c516a0b9093fd1ab9c5e923fa9e523e6c89d5  libquickjs-0.2.0-macos-arm64-release.a
+# SHA-256 of the prebuilt libraries of quickjs 0.2.0, from
+# libquickjs-0.2.0-SHA256SUMS.txt of its release. Written by
+# tools/fetch_quickjs.sh --refresh-sums; checked by tools/fetch_quickjs.sh.
+ff4b1ad508a6b3f5d5a7c4437f1395e49f6156454d50e7512d098e3c36e8fb02  libquickjs-0.2.0-linux-amd64-dev.a
+3e1167264137c84fc35f2ad8932a1ed55809f891defa406b5edb8e30176a5c4b  libquickjs-0.2.0-linux-amd64-release.a
+ec1411b6d6ab21c7a1c9915bab091aec3f264a8f9df86fda1a189a0097dda23a  libquickjs-0.2.0-macos-amd64-dev.a
+8951177a8dea43f438671576c89926731481643b177063dddd026e50133140e5  libquickjs-0.2.0-macos-amd64-release.a
+c9c505187ef4d426de53d4cbe85de1886f95946d7e6d2b56e8033ef710573d3c  libquickjs-0.2.0-macos-arm64-dev.a
+b8d5a650f1458b5804c2746febc1b6cfb9c564b639bbc706fe678f800419917b  libquickjs-0.2.0-macos-arm64-release.a
+c9988c7484906f92a9e2dc05070e297db2180cab2c0a27e1d622b7475b52d351  libquickjs-0.2.0-windows-amd64-dev.a
+073fff88a79b36ffa0ac52bee81af356ef7f0c994a611fd12b878b800694a7d8  libquickjs-0.2.0-windows-amd64-release.a
