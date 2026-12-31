@@ -15,7 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Windows, and a release is made only when it passes everywhere.
 - `test/run_all.sh` compiles and runs the test files one per core at a time,
   each with a temporary directory of its own, and still reports them in order.
-  `JOBS` sets how many run at once; `JOBS=1` runs them one after another.
+  `JOBS` sets how many run at once; `JOBS=1` runs them one after another. Each
+  of those slots compiles into one cache of its own, which the programs it runs
+  in turn reuse, so nim and the C compiler redo only what differs.
 - `acc dev` warns when more than one content file sets the same value, such
   as `shop.yaml` with a `list:` key and `shop/list.yaml`, naming the files
   and the one whose value is used. After a rebuild it warns about new ones
