@@ -220,6 +220,7 @@ jobs:
       # Every test, the import check and the smoke site, without -d:release:
       # a value the script engine still holds when it is closed fails the
       # run there. A failure fails this job, so no release is made from it.
+      # The script runs one test file per core of the runner at a time.
       - name: Run the tests
         shell: bash
         run: |

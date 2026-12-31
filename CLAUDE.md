@@ -13,7 +13,9 @@ nimble build -d:release -p:src --threads:on --mm:orc
 
 # Run every test below, test/imports.sh and, with ACC set to a built binary,
 # test/smoke_site.sh. Finds the files itself; options go to every nim call.
-# Prints a line per file and the output of each failure; exits 1 on any
+# Prints a line per file and the output of each failure; exits 1 on any.
+# Runs one file per core at a time, each with a TMPDIR of its own; JOBS=1
+# runs them one after another
 ACC=./acc test/run_all.sh
 
 # One test at a time (inline unit tests in source files)

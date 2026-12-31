@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run every test of acc, one after another, and say which failed.
+# Run every test of acc, several at a time, and say which failed.
 #   test/run_all.sh [nim options, such as -p: for the packages]
+#   JOBS=1 test/run_all.sh ...       one at a time (default: one per core)
 #   ACC=./acc test/run_all.sh ...    also builds test/smoke_site with that binary
 #
 # What runs is found, not listed: every test/*.nim, and every module under src
@@ -9,11 +10,17 @@
 # CLAUDE.md and the options given here. Then test/imports.sh, with the same
 # options, and test/smoke_site.sh when ACC names a binary.
 #
+# Up to JOBS files are compiled and run at once, each nim with one C compiler
+# thread (--parallelBuild:1), since most of a compile is nim's own single
+# thread. The lines still come in the order of the list, each as soon as its
+# file and all before it are done.
+#
 # A failure does not stop the run: each file gets a line, a failed one its
 # whole output, and the exit code is 1 if anything failed. Binaries, caches
-# and the tests' own temporary files go to one temporary directory, which is
-# also TMPDIR (TMP and TEMP on Windows) for the tests, so two runs on one
-# machine do not share the folders some tests give fixed names.
+# and logs go to one temporary directory, and each file gets a directory of
+# its own there as TMPDIR (TMP and TEMP on Windows), so tests running at once,
+# or two runs on one machine, do not share the folders some tests give fixed
+# names.
 set -uo pipefail
 
 # A relative ACC is the caller's, not the repository's.
@@ -40,9 +47,47 @@ native() {
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/bin" "$work/cache" "$work/log" "$work/tmp"
-tmp="$(native "$work/tmp" -w)"
-export TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp"
+mkdir -p "$work/bin" "$work/cache" "$work/log" "$work/status" "$work/tmp"
+# On an interrupt, stop every process of the run: the jobs, their nim and
+# the tests nim started. The jobs ignore SIGINT, as background commands of a
+# script do, so they get SIGTERM, sent to the whole process group. This
+# shell ignores it while doing so, and exits through the trap above.
+interrupted() {
+  trap '' INT TERM
+  kill 0 2> /dev/null
+  wait
+  exit 130
+}
+trap interrupted INT TERM
+
+# Points TMPDIR, TMP and TEMP at a directory of its own under $work/tmp.
+use_tmp() {
+  mkdir -p "$work/tmp/$1"
+  local tmp
+  tmp="$(native "$work/tmp/$1" -w)"
+  export TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp"
+}
+use_tmp shared
+
+cores() {
+  local n
+  n="${NUMBER_OF_PROCESSORS:-}"
+  if [ -z "$n" ]; then n="$(nproc 2> /dev/null)"; fi
+  if [ -z "$n" ]; then n="$(getconf _NPROCESSORS_ONLN 2> /dev/null)"; fi
+  if [ -z "$n" ]; then n="$(sysctl -n hw.ncpu 2> /dev/null)"; fi
+  case "$n" in
+    '' | *[!0-9]* | 0) echo 2 ;;
+    *) echo "$n" ;;
+  esac
+}
+jobs="${JOBS:-$(cores)}"
+case "$jobs" in
+  '' | *[!0-9]* | 0) echo "JOBS must be a number above 0, not '$jobs'" >&2; exit 2 ;;
+esac
+# Two C compiler threads per nim at four jobs were no faster than none: with
+# several jobs the cores are taken already. One job keeps nim's own default.
+parallel_build=()
+if [ "$jobs" -gt 1 ]; then parallel_build=(--parallelBuild:1); fi
 exe=""
 if $windows; then exe=".exe"; fi
 
@@ -78,22 +123,59 @@ report() {  # name, status, log
   fi
 }
 
-start=$SECONDS
-for file in "${files[@]}"; do
-  name="${file%.nim}"
-  name="${name//\//_}"
-  log="$work/log/$name"
+name_of() {
+  local name="${1%.nim}"
+  printf '%s\n' "${name//\//_}"
+}
+
+# Compiles and runs one file, then writes its exit code to $work/status.
+# The status file appears whole, by a rename, so a poll never reads half.
+run_one() {  # file, nim options...
+  local file="$1" name status
+  shift
+  name="$(name_of "$file")"
+  use_tmp "$name"
   # The working tree is left as it was: the binary and the C go to $work.
   nim c -r --hints:off -p:src --threads:on --mm:orc \
     --nimcache:"$(native "$work/cache/$name")" \
-    -o:"$(native "$work/bin/$name$exe")" "$@" "$file" > "$log" 2>&1
-  report "$file" $? "$log"
-done
+    -o:"$(native "$work/bin/$name$exe")" \
+    ${parallel_build[@]+"${parallel_build[@]}"} "$@" "$file" \
+    > "$work/log/$name" 2>&1
+  status=$?
+  echo "$status" > "$work/status/$name.part"
+  mv "$work/status/$name.part" "$work/status/$name"
+}
 
+# Starts files while fewer than $jobs run, and reports them in list order as
+# each is done. bash 3.2 has no `wait -n`, so this polls the status files.
+start=$SECONDS
+started=0
+reported=0
+total=${#files[@]}
+while [ "$reported" -lt "$total" ]; do
+  # A file that is done frees its slot whether or not it is reported yet, so
+  # a slow file early in the list does not hold up the rest.
+  finished=$(ls "$work/status" | grep -vc '\.part$')
+  while [ "$started" -lt "$total" ] && [ "$((started - finished))" -lt "$jobs" ]; do
+    run_one "${files[$started]}" "$@" &
+    started=$((started + 1))
+  done
+  name="$(name_of "${files[$reported]}")"
+  if [ -f "$work/status/$name" ]; then
+    report "${files[$reported]}" "$(cat "$work/status/$name")" "$work/log/$name"
+    reported=$((reported + 1))
+  else
+    sleep 0.2
+  fi
+done
+wait
+
+use_tmp imports
 test/imports.sh "$@" > "$work/log/imports" 2>&1
 report test/imports.sh $? "$work/log/imports"
 
 if [ -n "${ACC:-}" ]; then
+  use_tmp smoke_site
   test/smoke_site.sh "$ACC" > "$work/log/smoke_site" 2>&1
   report test/smoke_site.sh $? "$work/log/smoke_site"
 else
