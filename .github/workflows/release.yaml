@@ -183,29 +183,49 @@ jobs:
           path: .nim_runtime
           key: ${{ steps.nim-compiler.outputs.cache-primary-key }}
 
+      # The engine's C as a static library from the quickjs release, so that
+      # neither the build nor the tests compile it: `release` for the binary,
+      # `dev` for the tests. Each is checked against tools/quickjs.sha256. A
+      # download that fails leaves the option empty, and that build or test
+      # run compiles the engine in as before; a wrong sum (exit 3) fails the
+      # job, since the release library ends up in the binaries shipped.
+      - name: Fetch the QuickJS libraries
+        id: quickjs
+        shell: bash
+        run: |
+          for variant in release dev; do
+            code=0
+            lib=$(tools/fetch_quickjs.sh "$variant" "$RUNNER_TEMP/quickjs") || code=$?
+            case $code in
+              0) echo "$variant=-d:quickjsLib=$lib" >> "$GITHUB_OUTPUT" ;;
+              2) echo "::warning::Could not download the QuickJS $variant library; compiling the engine in instead" ;;
+              *) echo "::error::The QuickJS $variant library failed its check (exit $code)"; exit 1 ;;
+            esac
+          done
+
       - name: Build executable (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc -d:release --passC:-Wno-incompatible-pointer-types
+          nimble build -p:src --threads:on --mm:orc -d:release --passC:-Wno-incompatible-pointer-types ${{ steps.quickjs.outputs.release }}
 
       - name: Build executable (macOS ARM64)
         if: matrix.os == 'macos-latest'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc -d:release --cpu:arm64
+          nimble build -p:src --threads:on --mm:orc -d:release --cpu:arm64 ${{ steps.quickjs.outputs.release }}
 
       - name: Build executable (macOS x86)
         if: matrix.os == 'macos-15-intel'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc -d:release --cpu:amd64
+          nimble build -p:src --threads:on --mm:orc -d:release --cpu:amd64 ${{ steps.quickjs.outputs.release }}
 
       - name: Build executable (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          nimble build -p:src --threads:on --mm:orc -d:release --passC:-Wno-incompatible-pointer-types --passL:-static
+          nimble build -p:src --threads:on --mm:orc -d:release --passC:-Wno-incompatible-pointer-types --passL:-static ${{ steps.quickjs.outputs.release }}
 
       - name: Check the exe imports only system DLLs (Windows)
         if: runner.os == 'Windows'
@@ -223,8 +243,13 @@ jobs:
       # The script runs one test file per core of the runner at a time.
       - name: Run the tests
         shell: bash
+        env:
+          QUICKJS_LIB: ${{ steps.quickjs.outputs.dev }}
         run: |
           flags=()
+          if [ -n "$QUICKJS_LIB" ]; then
+            flags+=("$QUICKJS_LIB")
+          fi
           if [ "${{ runner.os }}" != "macOS" ]; then
             flags+=(--passC:-Wno-incompatible-pointer-types)
           fi
