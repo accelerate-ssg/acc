@@ -44,6 +44,8 @@ requires "https://github.com/accelerate-ssg/arena.git#v0.3.0"
 # both the @liquid and @mustache modules.
 requires "https://github.com/accelerate-ssg/pitchfork.git#v0.8.0"
 
-# The JavaScript engine: QuickJS-ng's C sources and a binding to them, compiled
-# into the binary.
-requires "https://github.com/accelerate-ssg/quickjs.git#v0.1.0"
+# The JavaScript engine: QuickJS-ng's C sources and a binding to them. Without
+# -d:quickjsLib the engine is compiled into the binary; CI links the prebuilt
+# library of the package's release instead (tools/fetch_quickjs.sh). Changing
+# the version: run tools/fetch_quickjs.sh --refresh-sums and commit both.
+requires "https://github.com/accelerate-ssg/quickjs.git#v0.2.0"

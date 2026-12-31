@@ -1,0 +1,6 @@
+# PLACEHOLDER: these are the sums of two libraries built locally on one Mac
+# before quickjs 0.2.0 was released, not those of the release. Replace them
+# before this is merged, with tools/fetch_quickjs.sh --refresh-sums once the
+# v0.2.0 release exists; until then every CI download fails its check.
+3361f3dfd77ed58a17c34da1a34efc99c018a25b2de6d11f44a7828f9609dfb7  libquickjs-0.2.0-macos-arm64-dev.a
+eaa49af6bacc4e98daa27b192d4c516a0b9093fd1ab9c5e923fa9e523e6c89d5  libquickjs-0.2.0-macos-arm64-release.a
