@@ -128,6 +128,14 @@ elif ! grep -q "expected rename or overwrite" "$work/error"; then
   failed=1
 fi
 
+if "$acc" build --log loud "$site" 2> "$work/error"; then
+  echo "an unknown --log was accepted"
+  failed=1
+elif ! grep -q "Invalid --log loud: expected all, debug, info, warning, error, fatal or silent" "$work/error"; then
+  echo "an unknown --log did not name the valid ones"
+  failed=1
+fi
+
 if [ "$failed" -ne 0 ]; then
   exit 1
 fi

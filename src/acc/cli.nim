@@ -120,7 +120,8 @@ proc parse_command_line*(argv = commandLineParams()): Command =
   of "error": result.log_level = lvlError
   of "fatal": result.log_level = lvlFatal
   of "silent": result.log_level = lvlNone
-  else: discard
+  else: fail("Invalid --log " & $args["--log"] &
+             ": expected all, debug, info, warning, error, fatal or silent")
 
   # A directory is passed on as given, so that it means what the same value in
   # acc.yaml does: `read_config` keeps an absolute one and puts a relative one

@@ -373,4 +373,5 @@ acc build --show-me files --log silent
 ```
 
 `--log` sets how much is logged: `all`, `debug`, `info` (the default),
-`warning`, `error`, `fatal` or `silent`.
+`warning`, `error`, `fatal` or `silent`. Any other value stops `acc` with exit
+code 1 before it does anything.
