@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The kqueue file watcher (macOS, BSD) hands the event kinds a watch asks for
   on to the watches it makes for subdirectories. No caller sets them, so
   nothing behaves differently today.
+- `read_config` is exported by `accelerate`, as `docs/library.md` says. A host
+  program had to import `accelerate/config` to call it.
 
 ## [0.5.0] - 2026-12-31
 

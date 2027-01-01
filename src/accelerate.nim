@@ -22,7 +22,7 @@ import ./accelerate/plugins/[registry, mustache_engine, liquid_engine]
 import ./accelerate/types/content_overlaps
 
 export BuildFailure, BuildResult, build.failed
-export Config, Directories, OutputMode, SiteError
+export Config, Directories, OutputMode, SiteError, read_config
 export logger.LogLevel, LogEntry, LogHandler
 export ContentOverlap, ContentOverlaps, content_overlaps.describe, site_relative
 
