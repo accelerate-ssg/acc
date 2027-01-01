@@ -9,8 +9,9 @@
 ## segmentation fault, `abort` or SIGKILL leaves the stream without one.
 ##
 ## Nothing else reaches stdout meanwhile: the lines go to a copy of the
-## descriptor, and stdout itself is pointed at stderr, so what a command step
-## or anything else prints there turns up on stderr instead.
+## descriptor, and stdout itself is pointed at stderr, so what anything prints
+## there turns up on stderr instead. A command step's output is not among it:
+## the command runs the site without `owns_process`, which logs it.
 
 import std/[json, locks, monotimes, os, strutils, times, unicode]
 when defined(posix):

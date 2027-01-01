@@ -155,7 +155,10 @@ proc parse_command_line*(argv = commandLineParams()): Command =
     # may be hardlinked into earlier releases.
     output: (if result.action == ActionDev: OutputOverwrite else: OutputRename),
     working_directory: getCurrentDir(),
-    owns_process: true)
+    # Under --log-format json a command step's output is read and logged, a
+    # line per entry, as for a program that has acc inside it. Then a
+    # workflow's env: reaches commands as their environment, not the process's.
+    owns_process: result.log_format != "json")
   let mode = given("--output")
   if mode != "":
     try:
