@@ -27,8 +27,7 @@ $1  - name: render
 $2"""
 
 const
-  both = "      - {module: '@yaml', glob: '**/*.yaml'}\n" &
-         "      - {module: '@yaml', glob: '**/*.json'}\n"
+  both = "      - {module: '@yaml'}\n      - {module: '@json'}\n"
   prefixed = "      - {module: '@yaml', glob: '**/*.yaml'}\n" &
              "      - {module: '@yaml', glob: '**/*.json', context_path_prefix: data}\n"
 

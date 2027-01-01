@@ -158,7 +158,7 @@ src/assets/site.css           ->  public/assets/site.css, copied as is
 
 - [Configuration](docs/configuration.md): `acc.yaml`, directories,
   workflows, conditions and steps
-- [Modules](docs/modules.md): `@copy`, `@yaml`, `@markdown`, `@liquid`,
+- [Modules](docs/modules.md): `@copy`, `@yaml`, `@json`, `@markdown`, `@liquid`,
   `@mustache` and `@postprocess`, and their options
 - [Content](docs/content.md): how content files become the build context
 - [Routing](docs/routing.md): how template paths become pages, including one

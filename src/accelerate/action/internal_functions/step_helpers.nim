@@ -27,8 +27,9 @@ proc context_path_prefix*(step: Step, default: string = ""): string =
     result = step.extraConfig["context_path_prefix"].getStr
 
 proc loads_content*(step: Step): bool =
-  ## Whether the step loads content files, with the loader in yaml_loader.nim.
-  step.module.strip.strip(trailing = false, chars = {'@'}) == "yaml"
+  ## Whether the step is a content loader, `@yaml` or `@json`. Both run the
+  ## one loader in yaml_loader.nim and differ only in their default glob.
+  step.module.strip.strip(trailing = false, chars = {'@'}) in ["yaml", "json"]
 
 var content_globs_compiled*: int
   ## How many times `content_glob` compiled a glob, for the test that a build
@@ -37,4 +38,7 @@ var content_globs_compiled*: int
 proc content_glob*(step: Step): Glob =
   ## The content files a loader step loads, relative to `content`.
   {.cast(gcsafe).}: inc content_globs_compiled
-  step.glob("**/*.{yml,yaml}")
+  if step.module.strip.strip(trailing = false, chars = {'@'}) == "json":
+    step.glob("**/*.json")
+  else:
+    step.glob("**/*.{yml,yaml}")

@@ -40,7 +40,7 @@ proc runModuleStep(step: Step, state: State) =
   case name:
   of "copy":
     copy.run(step, state)
-  of "yaml":
+  of "yaml", "json":
     yaml_loader.run(step, state)
   of "markdown":
     markdown_renderer.run(step, state)
@@ -107,7 +107,7 @@ proc reads_output(step: Step, state: State): bool =
     let name = step.module.strip.strip(trailing = false, chars = {'@'})
     case name
     of "copy", "markdown": discard  # @copy leaves the output directory out
-    of "yaml": read.add(directories.content)
+    of "yaml", "json": read.add(directories.content)
     of "postprocess": read.add(directories.scripts)
     else:
       read.add(directories.src)
@@ -178,7 +178,7 @@ proc runStep*(step: Step, state: State) =
 proc pages_are_unaffected(state: State, page_globs: seq[Glob]): bool =
   ## Whether the workflow with these templates would route the same pages as in
   ## the build before and render none of them. Only asked of a build that knows
-  ## all the content that changed, which `@yaml` has then loaded already.
+  ## all the content that changed, which `@yaml` or `@json` has then loaded already.
   if state.render_filter.all or not state.loads_changes_only or
      state.command_ran or state.context_changed or
      state.changed_content.len > 0:

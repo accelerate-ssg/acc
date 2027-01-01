@@ -5,7 +5,7 @@
 ## stores a value into the context has every declared test run on it, and
 ## each test keeps the slots it passed in. The step then takes its list.
 ##
-## The `@yaml` loader tests each value as the parser creates it, with a
+## The content loader (`@yaml`, `@json`) tests each value as the parser creates it, with a
 ## `LoadVisitor`, and records the slots once the file is merged. A script's
 ## changes are tested after they are stored: each value the merge wrote, and
 ## each subtree it bound new, by walking what is at that path (`test_subtree`).

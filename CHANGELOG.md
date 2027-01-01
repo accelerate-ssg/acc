@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An `@json` step loads JSON content files, as `@yaml` loads YAML ones, with
+  the default glob `**/*.json`. An `@yaml` step whose glob names `.json` files
+  still loads them.
+
 ### Changed
 
 - Behaviour change: a `@yaml` step without `glob` loads every `.yml` and

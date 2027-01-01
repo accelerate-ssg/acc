@@ -81,7 +81,7 @@ type
     ## context holds the content as it was then, with its Markdown converted.
     ## None when that cannot be said, and everything has to be loaded.
     content_stamp*: Option[Time]
-    ## Whether `@yaml` loaded only what changed in this build, and the keys of
+    ## Whether the content loader (`@yaml`, `@json`) loaded only what changed in this build, and the keys of
     ## the files it did load. The rest of the content is in the context as the
     ## build that loaded it left it, with its Markdown converted.
     loads_changes_only*: bool

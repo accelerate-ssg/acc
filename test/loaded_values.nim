@@ -222,3 +222,74 @@ suite "values tested while content is loaded":
     check merged.failed
     check "content/a/b/c.yaml" in merged.message.replace('\\', '/')
     check "a.b.c" in merged.message
+
+  test "a @json step without a glob loads every .json file and no YAML file":
+    configure("      - {module: '@json'}\n")
+    content("a.json", """{"x": 1}""")
+    content("b/c.json", """{"y": 2}""")
+    content("d.yaml", "z: 3\n")
+    content("e.yml", "w: 4\n")
+    check open_site(root).built == %*{"a": {"x": 1}, "b": {"c": {"y": 2}}}
+
+  test "@yaml and @json load what one @yaml step naming both globs loads":
+    content("a.yaml", "x: 1\n")
+    content("b/c.json", """{"y": 2}""")
+    content("d.yml", "z: 3\n")
+    configure("      - {module: '@yaml', glob: '**/*.{yml,yaml,json}'}\n")
+    let one = open_site(root).built
+    configure("      - {module: '@yaml'}\n      - {module: json}\n")
+    check open_site(root).built == one
+    check one == %*{"a": {"x": 1}, "b": {"c": {"y": 2}}, "d": {"z": 3}}
+
+  test "where a YAML and a JSON file share a key, the later step's wins":
+    # One step loads them in the order of their paths, a.json before a.yaml.
+    # Two steps load all of the first's files before any of the second's.
+    content("a.yaml", "x: yaml\n")
+    content("a.json", """{"x": "json"}""")
+    configure("      - {module: '@yaml', glob: '**/*.{yaml,json}'}\n")
+    check open_site(root).built == %*{"a": {"x": "yaml"}}
+    configure("      - {module: '@yaml'}\n      - {module: '@json'}\n")
+    check open_site(root).built == %*{"a": {"x": "json"}}
+    configure("      - {module: '@json'}\n      - {module: '@yaml'}\n")
+    check open_site(root).built == %*{"a": {"x": "yaml"}}
+
+  test "a @yaml step whose glob names .json files still loads them":
+    configure("      - {module: '@yaml', glob: '**/*.json'}\n")
+    content("a.json", """{"x": 1}""")
+    check open_site(root).built == %*{"a": {"x": 1}}
+
+  test "with @yaml and @json, a rebuild after an edit is a cold build":
+    configure("      - {module: '@yaml'}\n      - {module: '@json'}\n")
+    content("a.yaml", "x: 1\n")
+    content("b/c.json", """{"y": 2}""")
+    content("d.yaml", "z: 3\n")
+    let site = open_site(root)
+    discard site.built
+    content("a.yaml", "x: 5\n")
+    setLastModificationTime(root / "content/a.yaml", getTime())
+    let rebuilt = site.build(changed = [root / "content/a.yaml"])
+    checkpoint rebuilt.message
+    check not rebuilt.failed
+    removeFile(root / "content/d.yaml")
+    let removed = site.build(changed = [], removed = [root / "content/d.yaml"])
+    checkpoint removed.message
+    check not removed.failed
+    let cold = open_site(root)
+    cold.state.config.directories.work = root / "cold_work"
+    check site.context == cold.built
+    check site.context == %*{"a": {"x": 5}, "b": {"c": {"y": 2}}}
+
+  test "with @yaml and @json, an edit to a file under a prefix":
+    configure("      - {module: '@yaml', context_path_prefix: data}\n" &
+              "      - {module: '@json'}\n")
+    content("a.yaml", "x: 1\n")
+    content("b.json", """{"y": 2}""")
+    let site = open_site(root)
+    discard site.built
+    content("a.yaml", "x: 5\n")
+    setLastModificationTime(root / "content/a.yaml", getTime())
+    check not site.build(changed = [root / "content/a.yaml"]).failed
+    content("b.json", """{"y": 6}""")
+    setLastModificationTime(root / "content/b.json", getTime())
+    check not site.build(changed = [root / "content/b.json"]).failed
+    check site.context == %*{"data": {"a": {"x": 5}}, "b": {"y": 6}}

@@ -8,7 +8,7 @@
 ## write-back (`applyScriptChanges`) and `toJson`.
 ##
 ## What stores values here also runs the tests that steps declared on them
-## (value_tests.nim), so those steps are handed their values: the `@yaml`
+## (value_tests.nim), so those steps are handed their values: the `@yaml` or `@json`
 ## loader as it parses, a script's changes and `@markdown` with `test_values`.
 
 import std/[algorithm, json, sequtils, sets, strutils, tables, streams, times, os, options]
