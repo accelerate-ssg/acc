@@ -226,7 +226,7 @@ workflows:
         running_yaml = true
         check entry.workflow == @["build", "load"]
         check entry.step == "@yaml"
-        check entry.values == @[(key: "module", value: %"yaml")]
+        check entry.values[0] == (key: "module", value: %"yaml")
       if entry.message.startsWith("Running command: "):
         check entry.values[0].key == "command"
     check running_yaml

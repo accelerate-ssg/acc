@@ -63,6 +63,7 @@ nim c -r -p:src --threads:on --mm:orc test/script_state.nim
 nim c -r -p:src --threads:on --mm:orc test/cached_content.nim
 nim c -r -p:src --threads:on --mm:orc test/direct_loaders.nim
 nim c -r -p:src --threads:on --mm:orc test/log_entries.nim
+nim c -r -p:src --threads:on --mm:orc test/log_events.nim
 nim c -r -p:src --threads:on --mm:orc test/two_sites.nim
 nim c -r -p:src --threads:on --mm:orc test/output_modes.nim
 nim c -r -p:src --threads:on --mm:orc test/build_ids.nim
@@ -396,6 +397,10 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 - A log call is a template that compares one global with a constant before it
   evaluates its arguments. Keep it that way, calls sit in hot paths
 - Entries are collected only for an output that writes a file, see `addOutput`
+- A call of keyed values only, `notice {event: "step_end", status: "ok"}`, is an
+  entry without text: only a log handler gets it. The build logs balanced
+  `build_`, `workflow_` and `step_` `start`/`end` events; `docs/library.md`
+  lists the events and the keys, which a new call should reuse
 
 ### Dependencies
 

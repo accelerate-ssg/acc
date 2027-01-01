@@ -14,6 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   type, as `LogEntry.thread`, `workflow`, `step` and `values`. A call names a
   value with `key = value`, which is also in the text, or `{key: value}`, which
   is not. The terminal output is unchanged.
+- The log entries describe a build completely through their values, for a
+  program that gets them through its handler: `build_start`, `workflow_start`
+  and `step_start` entries, each with an `_end` that says how it ended and how
+  long it took, also when it failed, and entries for what each module did, the
+  pages written, the files copied and the context cache. Entries of keyed values
+  only are not shown on the terminal (`LogEntry.has_text`). The events and keys
+  are listed in `docs/library.md`.
+
+### Changed
+
+- A step's time, in the debug line "Step completed in", is wall time, not CPU
+  time, so a command's step counts the time the command took.
+- With `-l all`, a build also says where there is no context cache and how long
+  saving it took.
+- The file watcher's errors go to the log as warnings, labelled `[fswatch]`,
+  instead of straight to stdout.
 
 ## [0.5.0] - 2026-12-31
 
