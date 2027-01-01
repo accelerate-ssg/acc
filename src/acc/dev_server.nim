@@ -329,7 +329,7 @@ proc watch_for_changes(channel: ptr Channel[Event]) {.async.} =
       continue
 
     debug "Change detected: ", (changed.toSeq & removed.toSeq).join(", "),
-      {changed: changed.toSeq, removed: removed.toSeq}
+      {changed_files: changed.toSeq, removed_files: removed.toSeq}
     rebuild(changed.toSeq, removed.toSeq)
 
 proc accept_requests( server: AsyncHttpServer,

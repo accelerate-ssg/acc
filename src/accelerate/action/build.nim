@@ -294,7 +294,7 @@ proc build*(state: State, changes: ChangeSet, found_at: Time): BuildResult =
   ##
   ## Whatever goes wrong is in the result.
   let start = getMonoTime()
-  notice {event: "build_start", command: "build",
+  notice {event: "build_start", action: "build",
           requested: (if changes.full: "full" else: "changes"),
           changed: changes.changed.len, removed: changes.removed.len}
   var
@@ -351,7 +351,7 @@ proc build*(state: State, changes: ChangeSet, found_at: Time): BuildResult =
       state.changed_content = decision.content & decision.removed_content
       if decision.removed_sources.len > 0:
         notice "Removed template(s): ", decision.removed_sources.join( ", " ),
-          {files: decision.removed_sources}
+          {templates: decision.removed_sources}
       state.produce()
     state.save_context_cache(found_at)
     state.content_stamp = some(found_at)
@@ -391,7 +391,7 @@ proc run*(state: State, workflow_name: string): BuildResult =
   ## Run one workflow on its own. It writes output without saving the cache,
   ## which then no longer describes the output directory.
   let start = getMonoTime()
-  notice {event: "build_start", command: "run", workflow: workflow_name}
+  notice {event: "build_start", action: "run", workflow: workflow_name}
   try:
     state.start()
     let workflow = findWorkflow(state.config, workflow_name)

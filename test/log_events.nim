@@ -2,7 +2,8 @@
 ## workflow and step on each, and values that keep their type. And entries
 ## without text, which a handler gets and the terminal does not.
 
-import std/[json, os, posix, strutils, tempfiles, unittest]
+import std/[json, os, strutils, tempfiles, unittest]
+when not defined(windows): import std/posix
 
 import accelerate/logger as logging
 import accelerate as library
@@ -205,41 +206,42 @@ suite "A failing build":
     check found
     check seen[^1].value("failures")[0]["page"] == %"broken.html"
 
-proc terminal_output(body: proc ()): string =
-  ## What `body` writes to stdout, with the logger on the terminal.
-  let path = genTempPath("acc_log_events", ".txt")
-  flushFile(stdout)
-  let saved = dup(STDOUT_FILENO)
-  let file = open(path, fmWrite)
-  discard dup2(getFileHandle(file), STDOUT_FILENO)
-  try:
-    body()
+when not defined(windows):
+  proc terminal_output(body: proc ()): string =
+    ## What `body` writes to stdout, with the logger on the terminal.
+    let path = genTempPath("acc_log_events", ".txt")
     flushFile(stdout)
-  finally:
-    discard dup2(saved, STDOUT_FILENO)
-    discard close(saved)
-    file.close()
-  result = readFile(path)
-  removeFile(path)
+    let saved = dup(STDOUT_FILENO)
+    let file = open(path, fmWrite)
+    discard dup2(getFileHandle(file), STDOUT_FILENO)
+    try:
+      body()
+      flushFile(stdout)
+    finally:
+      discard dup2(saved, STDOUT_FILENO)
+      discard close(saved)
+      file.close()
+    result = readFile(path)
+    removeFile(path)
 
-suite "An entry without text":
-  test "is not on the terminal and reaches the handler":
-    var seen: seq[LogEntry]
-    let handler: LogHandler = proc (entry: LogEntry) = seen.add entry
-    init_logger()
-    set_log_handler(handler, lvlInfo)
-    let printed = terminal_output(proc () =
-      notice {event: "quiet", pages: 2}
-      info "", ""
-      info "loud")
-    set_log_handler(nil)
-    set_log_level(lvlNone)
-    check "loud" in printed
-    check "quiet" notin printed
-    # The empty line of a command's output is still a line.
-    check printed.count("\n") == 2
-    check seen.len == 3
-    check not seen[0].has_text
-    check seen[0].value("pages") == %2
-    check seen[1].has_text
-    check seen[1].message == ""
+  suite "An entry without text":
+    test "is not on the terminal and reaches the handler":
+      var seen: seq[LogEntry]
+      let handler: LogHandler = proc (entry: LogEntry) = seen.add entry
+      init_logger()
+      set_log_handler(handler, lvlInfo)
+      let printed = terminal_output(proc () =
+        notice {event: "quiet", pages: 2}
+        info "", ""
+        info "loud")
+      set_log_handler(nil)
+      set_log_level(lvlNone)
+      check "loud" in printed
+      check "quiet" notin printed
+      # The empty line of a command's output is still a line.
+      check printed.count("\n") == 2
+      check seen.len == 3
+      check not seen[0].has_text
+      check seen[0].value("pages") == %2
+      check seen[1].has_text
+      check seen[1].message == ""

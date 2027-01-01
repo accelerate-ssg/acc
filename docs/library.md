@@ -197,7 +197,7 @@ from its start to its end. An entry that marks a point in the build has an
 
 | `event` | Level | Text | Values |
 |---|---|---|---|
-| `build_start` | notice | none | `command` (`build` or `run`); for `build`, `requested` (`full` or `changes`), `changed`, `removed` (counts of changed and removed files); for `run`, `workflow` |
+| `build_start` | notice | none | `action` (`build` or `run`); for `build`, `requested` (`full` or `changes`), `changed`, `removed` (counts of changed and removed files); for `run`, `workflow` |
 | `build_scope` | notice | "Building everything: ...", "No changes detected, ..." or none | `scope`: `full`, `changes` or `nothing`; `reason` for `full`; for `changes`, `sources`, `content`, `removed_sources`, `removed_content` (counts) |
 | `build_end` | notice | none | `status` (`ok` or `failed`), `full`, `pages` (written), `removed`, `duration_ms`; when it failed, `error` and `failures`, a list of `{step, page, error}` |
 | `workflow_start` | notice | "Workflow: ..." | `workflow`, `depth` |
@@ -223,13 +223,14 @@ Other entries name their values with the same keys throughout:
 | `template` | A template, below the source directory |
 | `page` | An output page, below the destination |
 | `output` | An output file that is not a page, such as a removed asset |
-| `outputs` | A list of pages |
+| `outputs`, `templates` | Lists of pages, of templates (removed ones) |
+| `changed_files`, `removed_files` | Lists of paths a watcher reported |
 | `pages`, `files`, `removed`, `changed`, `failed`, `values` | Counts |
 | `duration_ms` | Wall time, in milliseconds |
 | `error` | The message of what went wrong |
 | `reason` | Why something was skipped or done in full |
 | `status` | How something ended |
-| `module`, `command`, `script`, `workflow`, `engine`, `directory` | What the names say |
+| `module`, `command`, `script`, `workflow`, `engine`, `directory` | What the names say; `command` is always a shell command |
 | `line`, `stream` | A line of a command's output (`stream` is `combined`: stdout and stderr are read as one), or of a script's console (`source: console`) |
 | `port`, `path`, `tab`, `status_code` | For `acc dev` |
 

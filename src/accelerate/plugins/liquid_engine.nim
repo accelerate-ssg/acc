@@ -49,7 +49,7 @@ proc run(step: Step, state: State) =
   # the step, so a build still fails overall.
   var
     failed: seq[string] = @[]
-    rendered = 0  # tried, failed or not
+    rendered = 0
 
   state.ensure_render_filter(step)
   # Each partial is compiled once for all the pages of the step.
@@ -78,11 +78,11 @@ proc run(step: Step, state: State) =
         let overlays = page_overlays(state.context, render_item)
 
         var used = new HashSet[string]
-        inc rendered
         state.add_page(render_item.output_path,
           compiled[render_item.source_path].render(
             state.context.arena, state.context.root, overlays, partials,
             partial_cache, used))
+        inc rendered
         var keys: seq[string]
         for name in used[]: keys.add("@liquid:" & name)
         state.context.use_partials(keys)
@@ -95,7 +95,7 @@ proc run(step: Step, state: State) =
       finally:
         state.context.untrack()
 
-  notice {event: "step_result", module: "liquid", pages: rendered - failed.len,
+  notice {event: "step_result", module: "liquid", pages: rendered,
           failed: failed.len}
   if failed.len > 0:
     raise newException(ValueError, $failed.len & " page(s) failed to render: " &

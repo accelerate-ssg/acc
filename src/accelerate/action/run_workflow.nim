@@ -220,8 +220,8 @@ proc perform_step(step: Step, state: State): string =
     if step.stepKind in ["command", "script"]: state.recheck_sources()
     if step.stepKind == "command": state.command_ran = true
 
-  # What the step took is in its `step_end` entry.
-  debug "Step completed in ", milliseconds_since(start), "ms"
+  # Without the pages written before it, which its `step_end` counts.
+  debug "Step completed in ", duration_ms = milliseconds_since(start), "ms"
 
 proc pages_are_unaffected(state: State, page_globs: seq[Glob]): bool =
   ## Whether the workflow with these templates would route the same pages as in
