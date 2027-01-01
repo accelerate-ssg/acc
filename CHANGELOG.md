@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Behaviour change: a `@yaml` step without `glob` loads every `.yml` and
+  `.yaml` file under `content`. Its default was matched against the wrong
+  kind of path, so such a step loaded nothing, silently.
+
+### Fixed
+
+- An unknown `--log` value stops `acc` with exit code 1 and a message naming
+  the accepted ones. It used to be taken for `all`.
+- `acc run` with a workflow the config does not define exits with code 1 and
+  says so on stderr, also under `--log silent`. It used to exit 0.
+- `acc dev` serves `.xml` as `application/xml`, `.mjs` as `text/javascript` and
+  `.webmanifest` as `application/manifest+json` instead of
+  `application/octet-stream`.
+- The kqueue file watcher (macOS, BSD) hands the event kinds a watch asks for
+  on to the watches it makes for subdirectories. No caller sets them, so
+  nothing behaves differently today.
+- `read_config` is exported by `accelerate`, as `docs/library.md` says. A host
+  program had to import `accelerate/config` to call it.
+- A content file that does not load fails the build with a message that names
+  the file and says what went wrong, and for one that cannot be merged, the
+  key. A malformed JSON file or a key below one that holds a scalar used to
+  end it with only "Unknown exception!" in the log.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

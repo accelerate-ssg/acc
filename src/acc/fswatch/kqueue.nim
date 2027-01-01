@@ -43,7 +43,7 @@ proc watchRecursively(ctx: WatcherContext, watch: Watch) =
     for kind, subpath in walkDir(watch.path):
       if kind == pcDir:
         watchRecursively(ctx, Watch(path: subpath, including: watch.including,
-                               excluding: watch.excluding))
+                               excluding: watch.excluding, kinds: watch.kinds))
       elif kind == pcFile and shouldWatch(subpath, watch):
         ctx.addWatch(subpath, false, watch)
 

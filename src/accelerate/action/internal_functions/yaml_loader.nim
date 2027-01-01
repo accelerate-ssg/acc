@@ -1,3 +1,4 @@
+from std/json import JsonParsingError
 import std/[algorithm, options, os, sequtils, sets, strutils, tables, times]
 import yaml/[data, hints, native, parser, stream]
 import ../../logger
@@ -312,8 +313,13 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
   except YamlConstructionError:
     fatal "Error constructing node tree ", absolute_path
     raise
-  except CatchableError:
-    fatal "Unknown exception!"
+  except JsonParsingError as e:
+    fatal "Error parsing file ", absolute_path, ": ", e.msg
+    e.msg = "Could not parse " & absolute_path & ": " & e.msg
+    raise
+  except CatchableError as e:
+    fatal "Error loading file ", absolute_path, ": ", e.msg
+    e.msg = "Could not load " & absolute_path & ": " & e.msg
     raise
   # One consumer per file: its write set is what a change to this file
   # invalidates. Loading merges into any subtree already bound at the
@@ -325,9 +331,10 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
   state.context.arena.pushOrigin(origin)
   try:
     state.context.mergePath(key, content.arena, content.root)
-  except CatchableError:
+  except CatchableError as e:
     # Such as a key inside one that holds a scalar.
-    fatal "Unknown exception!"
+    fatal "Error merging file ", absolute_path, " at ", key.join("."), ": ", e.msg
+    e.msg = "Could not merge " & absolute_path & " at " & key.join(".") & ": " & e.msg
     raise
   finally:
     state.context.arena.popOrigin()
@@ -417,7 +424,7 @@ proc select_changes(state: State, files: seq[string], keys: seq[seq[string]],
 proc run*(step: Step, state: State) =
   let
     content_dir = state.config.directories.content
-    glob = step.glob(content_dir / "**/*.{yml,yaml}")
+    glob = step.glob("**/*.{yml,yaml}")
     context_path_prefix = step.context_path_prefix("")
 
   # The stack is local to this run, so a configured prefix lives exactly
