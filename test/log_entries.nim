@@ -1,10 +1,11 @@
 ## Tests for the logger: what importing it does, where entries go, and the
 ## files it can write.
 
-import std/[json, os, streams, strutils, terminal, unittest]
+import std/[json, os, streams, strutils, tempfiles, terminal, unittest]
 
 # Read before anything below has had a chance to set the logger up.
 import accelerate/logger as logging
+import accelerate as library
 let
   level_on_import = get_log_level()
   true_color_on_import = isTrueColorSupported()
@@ -193,6 +194,49 @@ suite "Where an entry comes from":
     joinThread(worker)
     leave_step(outer)
     check seen[0].step == ""
+
+suite "An entry of a build":
+  test "names the workflows and the step, also after one has failed":
+    let root = createTempDir("acc_log_entries", "")
+    defer: removeDir(root)
+    createDir(root / "content")
+    writeFile(root / "content/site.yaml", "name: site\n")
+    writeFile(root / "acc.yaml", """
+manifest_version: v1
+directories:
+  content: content
+  destination: public
+workflows:
+  - name: build
+    workflows: [load]
+  - name: load
+    steps:
+      - {module: '@yaml', glob: '**/*.yaml'}
+      - {command: 'exit 3'}
+""")
+    var seen: seq[LogEntry]
+    let handler: LogHandler = proc (entry: LogEntry) = seen.add entry
+    let site = open_site(root, SiteOptions(on_log: handler, log_level: lvlInfo))
+    defer: site.close()
+    let built = site.build()
+    check built.failed
+    var running_yaml = false
+    for entry in seen:
+      if entry.message == "Running module: yaml":
+        running_yaml = true
+        check entry.workflow == @["build", "load"]
+        check entry.step == "@yaml"
+        check entry.values == @[(key: "module", value: %"yaml")]
+      if entry.message.startsWith("Running command: "):
+        check entry.values[0].key == "command"
+    check running_yaml
+    # Popped on the way out of the failed step and workflows.
+    set_log_handler(handler)
+    notice "after"
+    set_log_handler(nil)
+    check seen[^1].message == "after"
+    check seen[^1].step == ""
+    check seen[^1].workflow.len == 0
 
 proc removeTimestamps(node: JsonNode) =
   if node.kind == JObject:

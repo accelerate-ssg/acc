@@ -205,8 +205,8 @@ proc produce(state: State) =
   if state.render_filter.all: state.has_previous_build = true
   state.write_manifest()
   if state.written_outputs.len > 0 or state.removed_outputs.len > 0:
-    notice "Rendered ", $state.written_outputs.len, " page(s), removed ",
-      $state.removed_outputs.len
+    notice "Rendered ", pages = state.written_outputs.len, " page(s), removed ",
+      removed = state.removed_outputs.len
 
 proc keep_unfinished(state: State, changes: ChangeSet) =
   ## Write down what a failed build has left undone. The changed files alone

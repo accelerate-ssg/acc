@@ -24,7 +24,7 @@ proc setWorkflowEnv(state: State, workflow: Workflow) =
 proc runModuleStep(step: Step, state: State) =
   let moduleName = step.module.strip
   let name = if moduleName.startsWith("@"): moduleName[1..^1] else: moduleName
-  notice "Running module: ", name
+  notice "Running module: ", module = name
 
   # When the content was loaded in this same workflow.
   if step.works_on_pages: state.settle_context()
@@ -51,7 +51,7 @@ proc runModuleStep(step: Step, state: State) =
 
 proc runCommandStep(step: Step, state: State) =
   let command = step.command
-  notice "Running command: ", command
+  notice "Running command: ", command = command
 
   let exitCode = run_command(command, state.commands)
   if exitCode != 0:
@@ -63,7 +63,7 @@ proc runCommandStep(step: Step, state: State) =
 
 proc runScriptStep(step: Step, state: State) =
   let scriptPath = step.script
-  notice "Running script: ", scriptPath
+  notice "Running script: ", script = scriptPath
 
   let resolvedPath = if scriptPath.isAbsolute: scriptPath
                      else: state.resolve(state.config.directories.scripts / scriptPath)
@@ -123,7 +123,17 @@ proc reads_output(step: Step, state: State): bool =
     let dir = state.resolve(dir)
     if dir.isRelativeTo(destination) or destination.isRelativeTo(dir): return true
 
+proc perform_step(step: Step, state: State)
+
 proc runStep*(step: Step, state: State) =
+  ## `perform_step`, with what it logs marked as part of the step.
+  let outer = enter_step(stepLabel(step))
+  try:
+    perform_step(step, state)
+  finally:
+    leave_step(outer)
+
+proc perform_step(step: Step, state: State) =
   if step.comment != "":
     info step.comment
 
@@ -173,7 +183,8 @@ proc runStep*(step: Step, state: State) =
     if step.stepKind == "command": state.command_ran = true
 
   let elapsed = cpuTime() - startTime
-  debug "Step completed in ", $(elapsed * 1000).int, "ms"
+  let ms = (elapsed * 1000).int
+  debug "Step completed in ", ms, "ms", {duration_ms: ms}
 
 proc pages_are_unaffected(state: State, page_globs: seq[Glob]): bool =
   ## Whether the workflow with these templates would route the same pages as in
@@ -194,7 +205,17 @@ proc pages_are_unaffected(state: State, page_globs: seq[Glob]): bool =
   state.context.previous_outputs.anyIt(
     (let source = it.source; page_globs.anyIt(source.matches(it))))
 
+proc perform_workflow(state: State, workflow: Workflow, depth: int)
+
 proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
+  ## `perform_workflow`, with what it logs marked as part of the workflow.
+  enter_workflow(workflow.name)
+  try:
+    perform_workflow(state, workflow, depth)
+  finally:
+    leave_workflow()
+
+proc perform_workflow(state: State, workflow: Workflow, depth: int) =
   let indent = "  ".repeat(depth)
   notice indent, "Workflow: ", workflow.name
 
