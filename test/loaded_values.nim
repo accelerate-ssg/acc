@@ -197,3 +197,10 @@ suite "values tested while content is loaded":
     let context = converting.built
     check context["e"]["h"]["md_h"] == %"<p>true</p>\n"
     check converting.state.context.value_tests.walked == 0
+
+  test "a @yaml step without a glob loads every .yml and .yaml file":
+    configure("      - {module: '@yaml'}\n")
+    content("a.yaml", "x: 1\n")
+    content("b/c.yml", "y: 2\n")
+    content("d.json", """{"z": 3}""")
+    check open_site(root).built == %*{"a": {"x": 1}, "b": {"c": {"y": 2}}}

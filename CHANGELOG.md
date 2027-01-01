@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Behaviour change: a `@yaml` step without `glob` loads every `.yml` and
+  `.yaml` file under `content`. Its default was matched against the wrong
+  kind of path, so such a step loaded nothing, silently.
+
+### Fixed
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

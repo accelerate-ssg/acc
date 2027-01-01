@@ -417,7 +417,7 @@ proc select_changes(state: State, files: seq[string], keys: seq[seq[string]],
 proc run*(step: Step, state: State) =
   let
     content_dir = state.config.directories.content
-    glob = step.glob(content_dir / "**/*.{yml,yaml}")
+    glob = step.glob("**/*.{yml,yaml}")
     context_path_prefix = step.context_path_prefix("")
 
   # The stack is local to this run, so a configured prefix lives exactly

@@ -66,7 +66,7 @@ where templates and [routing](routing.md) read them.
 
 | Option | Default | |
 |---|---|---|
-| `glob` | none | Relative to `content`. Without it nothing is loaded, silently. |
+| `glob` | `**/*.{yml,yaml}` | Relative to `content`. JSON files are loaded only when the glob names them |
 | `context_path_prefix` | none | A dotted path to load every file under |
 
 Each file is loaded at a key taken from its path, so `content/sv/about.yaml`
