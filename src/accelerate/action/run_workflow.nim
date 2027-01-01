@@ -253,7 +253,7 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
     status = "failed"
     reason = ""
   try:
-    notice "  ".repeat(depth), "Workflow: ", workflow = workflow.name,
+    notice "  ".repeat(depth), "Workflow: ", name = workflow.name,
       {event: "workflow_start", depth: depth}
     reason = perform_workflow(state, workflow, depth)
     status = if reason == "": "ok" else: "skipped"
@@ -335,7 +335,7 @@ proc perform_workflow(state: State, workflow: Workflow, depth: int): string =
       runStep(step, state)
 
   else:
-    warn indent, "Workflow '", workflow = workflow.name,
+    warn indent, "Workflow '", name = workflow.name,
       "' has no steps or sub-workflows"
 
 proc runAllWorkflows*(state: State) =

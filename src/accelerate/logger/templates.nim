@@ -46,6 +46,10 @@ proc log_value*[T](value: T): JsonNode =
     for item in value: result.add newJString(item)
   else: newJString($value)
 
+const reserved_log_keys* = ["time", "level", "thread", "workflow", "step",
+                             "message", "label", "origin"]
+  ## What a JSON log line says of every entry, ahead of the call's values.
+
 macro log_call(level: static LogLevel, origin: string,
                parts: varargs[untyped]): untyped =
   ## What a log call is once the level has been tested. The arguments are
@@ -53,18 +57,30 @@ macro log_call(level: static LogLevel, origin: string,
   ## is text and a keyed value, and `{key: value, ...}` keyed values only.
   ## A call made of keyed values only is an entry without text: the terminal
   ## and a log file never show it, a log handler gets it.
+  ##
+  ## A key is given once per call, and is never one of `reserved_log_keys`,
+  ## the names a JSON log line has of its own: neither could be told apart
+  ## from the other there.
   result = newStmtList()
   let
     texts = nnkBracket.newTree()
     values = nnkBracket.newTree()
+  var used: seq[string]
   proc keyed(key, value: NimNode) =
     if key.kind notin {nnkIdent, nnkSym, nnkStrLit, nnkAccQuoted}:
       macros.error("a log value's key is a name or a string", key)
     # A quoted key is a keyword: `template` = x.
-    let name = newLit(case key.kind
-                      of nnkStrLit: key.strVal
-                      of nnkAccQuoted: $key[0]
-                      else: $key.basename)
+    let text = case key.kind
+               of nnkStrLit: key.strVal
+               of nnkAccQuoted: $key[0]
+               else: $key.basename
+    if text in reserved_log_keys:
+      macros.error("`" & text & "` is a key every log entry has of its own; " &
+                   "give the value another name", key)
+    if text in used:
+      macros.error("the key `" & text & "` is given twice in one log call", key)
+    used.add text
+    let name = newLit(text)
     values.add nnkTupleConstr.newTree(name, newCall(bindSym"log_value", value))
   for part in parts:
     case part.kind

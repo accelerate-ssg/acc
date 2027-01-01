@@ -391,7 +391,7 @@ proc run*(state: State, workflow_name: string): BuildResult =
   ## Run one workflow on its own. It writes output without saving the cache,
   ## which then no longer describes the output directory.
   let start = getMonoTime()
-  notice {event: "build_start", action: "run", workflow: workflow_name}
+  notice {event: "build_start", action: "run", run_workflow: workflow_name}
   try:
     state.start()
     let workflow = findWorkflow(state.config, workflow_name)

@@ -197,10 +197,10 @@ from its start to its end. An entry that marks a point in the build has an
 
 | `event` | Level | Text | Values |
 |---|---|---|---|
-| `build_start` | notice | none | `action` (`build` or `run`); for `build`, `requested` (`full` or `changes`), `changed`, `removed` (counts of changed and removed files); for `run`, `workflow` |
+| `build_start` | notice | none | `action` (`build` or `run`); for `build`, `requested` (`full` or `changes`), `changed`, `removed` (counts of changed and removed files); for `run`, `run_workflow` |
 | `build_scope` | notice | "Building everything: ...", "No changes detected, ..." or none | `scope`: `full`, `changes` or `nothing`; `reason` for `full`; for `changes`, `sources`, `content`, `removed_sources`, `removed_content` (counts) |
 | `build_end` | notice | none | `status` (`ok` or `failed`), `full`, `pages` (written), `removed`, `duration_ms`; when it failed, `error` and `failures`, a list of `{step, page, error}` |
-| `workflow_start` | notice | "Workflow: ..." | `workflow`, `depth` |
+| `workflow_start` | notice | "Workflow: ..." | `name` (the workflow's, as the last element of `workflow`), `depth` |
 | `workflow_end` | notice | none | `status` (`ok`, `skipped` or `failed`), `duration_ms`; `reason` when skipped (`condition not met`, `no page affected`) |
 | `step_start` | notice | "Running module: ...", "Running command: ...", "Running script: ..." | `kind` (`module`, `command` or `script`) and the module, command or script under that name |
 | `step_end` | notice | none | `status` (`ok`, `failed`, or `continued` for a failure that `on_failure: continue` let pass), `duration_ms`; `error` when it failed or continued |
@@ -230,7 +230,8 @@ Other entries name their values with the same keys throughout:
 | `error` | The message of what went wrong |
 | `reason` | Why something was skipped or done in full |
 | `status` | How something ended |
-| `module`, `command`, `script`, `workflow`, `engine`, `directory` | What the names say; `command` is always a shell command |
+| `module`, `command`, `script`, `engine`, `directory` | What the names say; `command` is always a shell command |
+| `name`, `run_workflow` | A workflow: one the entry is about, or the one `acc run` was asked for |
 | `line`, `stream` | A line of a command's output (`stream` is `combined`: stdout and stderr are read as one), or of a script's console (`source: console`) |
 | `port`, `path`, `tab`, `status_code` | For `acc dev` |
 

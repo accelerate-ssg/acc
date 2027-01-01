@@ -99,9 +99,9 @@ proc run(site: Site, name: string) =
   if name == "":
     error "No workflow specified. Use: acc run <workflow_name>"
     return
-  notice "Running workflow: ", workflow = name
+  notice "Running workflow: ", run_workflow = name
   if not site.config.workflows.anyIt(it.name == name):
-    error "Workflow '", workflow = name, "' not found in config"
+    error "Workflow '", run_workflow = name, "' not found in config"
     return
   finish site.run_workflow(name)
 

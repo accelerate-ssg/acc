@@ -111,7 +111,7 @@ suite "A build's start and end records":
   test "a workflow starts on its own line":
     let start = seen.events("workflow_start")[1]
     check start.message == "  Workflow: load"
-    check start.value("workflow") == %"load"
+    check start.value("name") == %"load"
     check start.value("depth") == %1
 
   test "a workflow whose condition is not met is skipped, with a reason":
