@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the accepted ones. It used to be taken for `all`.
 - `acc run` with a workflow the config does not define exits with code 1 and
   says so on stderr, also under `--log silent`. It used to exit 0.
+- `acc dev` serves `.xml` as `application/xml`, `.mjs` as `text/javascript` and
+  `.webmanifest` as `application/manifest+json` instead of
+  `application/octet-stream`.
 
 ## [0.5.0] - 2026-12-31
 
