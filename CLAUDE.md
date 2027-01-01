@@ -72,6 +72,7 @@ nim c -r -p:src --threads:on --mm:orc test/dev_forwards.nim
 nim c -r -p:src --threads:on --mm:orc test/markdown_values.nim
 nim c -r -p:src --threads:on --mm:orc test/content_overlaps.nim
 nim c -r -p:src --threads:on --mm:orc test/loader_steps.nim
+nim c -r -p:src --threads:on --mm:orc test/content_plan.nim
 nim c -r -p:src --threads:on --mm:orc test/library_host.nim
 
 # Run template engine tests (from the pitchfork/ directory)
@@ -327,8 +328,13 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
   thread-local store that `with_git_files` sets while `run_workflow.nim` runs
   an engine, and puts back after it. What git answered is kept for one build,
   in `ContextStore.git`
+- What the loader steps load is planned once per build, over content sources
+  (`ContentSource` in `state.nim`: an id, a key, whether it changed, how to
+  load it), in `content_plan.nim`, which knows no files. `@yaml` and `@json`
+  are its file loader, in `yaml_loader.nim`; `test/content_plan.nim` drives it
+  with sources of its own
 - A selective build loads only changed content (`can_load_changes_only` in
-  `yaml_loader.nim`). What it loads, converts and lets scripts change goes to
+  `content_plan.nim`). What it loads, converts and lets scripts change goes to
   fresh nodes, while those the pages have read are set aside
   (`ContextStore.set_aside`). `settle_context` in `render_filter.nim` then brings
   the old nodes up to date before the first page step, so that only values that

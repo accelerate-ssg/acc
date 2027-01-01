@@ -5,6 +5,8 @@ import ./run_command
 import ./types/render_state
 import ./types/context_store
 import ./types/content_overlaps
+import ./types/value_tests
+import arena_context_store
 export render_state
 export context_store
 
@@ -23,13 +25,32 @@ type
     pages*: HashSet[string]
       ## Otherwise: output paths to render.
 
+  ContentSource* = object
+    ## What one loader step binds at one key: a file, for `@yaml` and `@json`.
+    ## The planner in content_plan.nim knows sources, not where they come from.
+    id*: string
+      ## Unique in the build and the same from one build to the next: the
+      ## `@load <id>` consumer and the origin are named after it. A file's
+      ## absolute path.
+    name*: string
+      ## How the log names it.
+    key*: seq[string]
+      ## Where it is bound, with its step's prefix.
+    changed*: proc (): bool {.closure.}
+      ## Whether it may have changed since the last build. Asked only of one
+      ## that build loaded. A loader that cannot tell cheaply answers true:
+      ## the merge records as written only the nodes that differ.
+    load*: proc (visitor: var LoadVisitor, testing: bool):
+                tuple[arena: Arena, root: NodeId] {.closure.}
+      ## Its content, in an arena of its own, with the visitor testing each
+      ## value when `testing`. Raises what reading or parsing it raises.
+
   LoaderShare* = object
-    ## What one step that loads content loads in a build: its files, relative
-    ## to `content` and sorted, the key of each, and which of them to load.
+    ## What one step that loads content loads in a build: its sources in the
+    ## order they load in, and which of them to load.
     workflow*: string
     step*: Step
-    files*: seq[string]
-    keys*: seq[seq[string]]
+    sources*: seq[ContentSource]
     load*: HashSet[int]
     ran*: bool
 
