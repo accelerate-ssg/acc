@@ -374,3 +374,72 @@ acc build --show-me files --log silent
 
 `--log` sets how much is logged: `all`, `debug`, `info` (the default),
 `warning`, `error`, `fatal` or `silent`.
+
+## The log as JSON lines
+
+`acc build` and `acc run` can write the log as one JSON object per line
+instead of coloured text, for a build server that collects it:
+
+```sh
+acc build --log-format json
+```
+
+Text is the default, and `json` is refused with any other command and with
+`--show-me`. `--log` sets the level for both formats. In JSON, stdout has the
+lines and nothing else: what a `command:` step or anything else prints there
+goes to stderr instead, as do the messages of a failed build.
+
+A short build gives lines like these (shortened):
+
+```json
+{"time":"2027-01-01T10:46:43.597Z","level":"notice","thread":2327,"workflow":[],"event":"start","command":"build","version":"0.5.0","root":"/srv/site","strategy":"full","pid":21730}
+{"time":"2027-01-01T10:46:43.599Z","level":"notice","thread":2327,"workflow":[],"event":"build_start","action":"build","requested":"full","changed":0,"removed":0}
+{"time":"2027-01-01T10:46:43.601Z","level":"notice","thread":2327,"workflow":["build"],"message":"Workflow: build","name":"build","event":"workflow_start","depth":0}
+{"time":"2027-01-01T10:46:43.601Z","level":"notice","thread":2327,"workflow":["build","load"],"message":"Workflow: load","name":"load","event":"workflow_start","depth":1}
+{"time":"2027-01-01T10:46:43.603Z","level":"notice","thread":2327,"workflow":["build","load"],"step":"@yaml","message":"Running module: yaml","module":"yaml","event":"step_start","kind":"module"}
+{"time":"2027-01-01T10:46:43.606Z","level":"notice","thread":2327,"workflow":["build","load"],"step":"@yaml","message":"Parsing: posts.json","file":"posts.json"}
+{"time":"2027-01-01T10:46:43.606Z","level":"notice","thread":2327,"workflow":["build","load"],"step":"@yaml","event":"step_end","status":"ok","duration_ms":3}
+{"time":"2027-01-01T10:46:43.617Z","level":"notice","thread":2327,"workflow":[],"event":"build_end","status":"ok","full":true,"pages":6,"removed":0,"duration_ms":18}
+{"time":"2027-01-01T10:46:43.617Z","level":"notice","thread":2327,"workflow":[],"event":"end","status":"ok","exit_code":0,"duration_ms":20}
+```
+
+Every line has these keys first, in this order:
+
+| Key | What |
+|---|---|
+| `time` | When, in UTC, to the millisecond (RFC 3339) |
+| `level` | `debug`, `info`, `notice`, `warn`, `error` or `fatal` |
+| `thread` | The id of the thread that logged |
+| `workflow` | The workflows it was logged in, outermost first; `[]` outside of any |
+| `step` | The step it was logged in; left out outside of one |
+| `message` | The text, as the terminal shows it but without indentation; left out for an entry of values only |
+| `label` | The entry's own label, such as `[fswatch]`; left out when it has the level's |
+| `origin` | Where in acc's source, for a `debug` entry only |
+
+Then the entry's values, each under its key and with its type: a count is a
+number, a name a string. The events among them and their keys are listed in
+[the library's Logging section](library.md#logging); no value uses one of the
+keys above.
+
+**The first and the last line are the command's own.** They are written
+whatever `--log` says, so `--log silent` leaves exactly these two:
+
+- `start`: `command` (`build` or `run`), `version`, `root`, `strategy` for
+  `build` or `run_workflow` for `run`, and `pid`.
+- `end`: `status`, `exit_code`, `duration_ms`, and `error` when there is one.
+  `status` is `ok`; `failed` for a build that failed or a command that stopped
+  with an error (exit code 1); `interrupted` for SIGINT or SIGTERM (exit code
+  130 or 143); `crashed` for an error in acc itself, with its message (exit
+  code 1, and the trace on stderr). Nothing is written after it.
+
+Each line is written and flushed as it is logged, so a process that dies
+has lost none it wrote. **A stream without `end` means the process died** in
+a way nothing can catch: a segmentation fault, `abort` or SIGKILL. The last
+`step_start` without a `step_end` says where it was. A command step that was
+running when acc was stopped is not stopped with it.
+
+To fold the lines into a tree, put each under the path of its `workflow`, and
+inside that under its `step`: `workflow_start` and `workflow_end` are inside
+the workflow they mark, and a step's `step_start` and `step_end` have the
+step's label as `step`. Lines of another `thread` are not part of the step on
+the thread that builds.

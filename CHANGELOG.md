@@ -21,8 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pages written, the files copied and the context cache. Entries of keyed values
   only are not shown on the terminal (`LogEntry.has_text`). The events and keys
   are listed in `docs/library.md`.
+- `acc build --log-format json` and `acc run --log-format json` write the log
+  to stdout as one JSON object per line, for a build server to collect, and
+  nothing else there: what a command step prints goes to stderr. The first line
+  is a `start` record and the last an `end` record with the status and exit
+  code, written also for a failed build, SIGINT, SIGTERM and a crash, and also
+  under `--log silent`. Text stays the default. See `docs/builds.md`.
 
 ### Changed
+
+- A log call may not name a value `time`, `level`, `thread`, `workflow`,
+  `step`, `message`, `label` or `origin`, nor two values the same; the compiler
+  refuses it. `workflow_start` names the workflow `name`, and `build_start` of
+  `acc run` the workflow it runs `run_workflow`, where both said `workflow`.
 
 - A step's time, in the debug line "Step completed in", is wall time, not CPU
   time, so a command's step counts the time the command took.

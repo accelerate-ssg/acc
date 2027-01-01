@@ -179,7 +179,9 @@ host. Their output goes to the log, one entry per line, and not to the host's
 own output, and they have nothing to read. There is no timeout, so a command that
 hangs holds the build.
 
-**Logging.** Acc is silent until it is given a handler. A handler
+### Logging
+
+Acc is silent until it is given a handler. A handler
 gets a `LogEntry` with the level, label, message and time, and for a debug entry
 the place in the source. It also has the id of the thread that logged
 (`thread`), the workflows it was logged in, outermost first (`workflow`), the
@@ -214,6 +216,12 @@ The start and end entries balance, also when a step or workflow fails, and the
 end has the same `workflow` and `step` as its start. The step's entries are
 logged inside it, so `step` is its label there; `workflow_start` and
 `workflow_end` are inside their workflow.
+
+No value is named `time`, `level`, `thread`, `workflow`, `step`, `message`,
+`label` or `origin`, and no call names two values the same: the compiler
+refuses both, since `acc --log-format json` writes an entry's own fields under
+those names and its values next to them, on one line
+([builds.md](builds.md#the-log-as-json-lines)).
 
 Other entries name their values with the same keys throughout:
 
