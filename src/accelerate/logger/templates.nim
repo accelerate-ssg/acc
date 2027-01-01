@@ -1,10 +1,12 @@
 proc emit(level: LogLevel, parts: openArray[string], values: openArray[LogValue],
-          origin = "") {.gcsafe.} =
+          origin = "", has_text = true) {.gcsafe.} =
   ## Hand one entry to whoever listens. Only called for a level that is
   ## active, so that a log call below it costs the comparison and no more.
+  ## An entry without text is for the log handler only.
   var entry = LogEntry(level: level, timestamp: getTime(), origin: origin,
                        values: @values, thread: getThreadId(),
-                       workflow: log_workflows, step: log_step)
+                       workflow: log_workflows, step: log_step,
+                       has_text: has_text)
   # A first part in brackets replaces the label.
   if level != lvlDebug and parts.len > 0 and
       parts[0].startsWith("[") and parts[0].endsWith("]"):
@@ -20,10 +22,11 @@ proc emit(level: LogLevel, parts: openArray[string], values: openArray[LogValue]
   # dev server's request handler, a watcher thread — stops compiling.
   {.cast(gcsafe).}:
     entry.context = parsing_context
-    if to_terminal:
+    if to_terminal and has_text:
       renderCliEntry(entry)
-    # A debug line has never been part of a log file.
-    if logger != nil and level != lvlDebug:
+    # A debug line has never been part of a log file, nor has an entry
+    # without text.
+    if logger != nil and level != lvlDebug and has_text:
       entry.metadata = %*{"label": entry.label.strip()}
       keep(entry)
     if log_handler != nil:
@@ -48,6 +51,8 @@ macro log_call(level: static LogLevel, origin: string,
   ## What a log call is once the level has been tested. The arguments are
   ## evaluated once each and in order: a plain one is text, `key = value`
   ## is text and a keyed value, and `{key: value, ...}` keyed values only.
+  ## A call made of keyed values only is an entry without text: the terminal
+  ## and a log file never show it, a log handler gets it.
   result = newStmtList()
   let
     texts = nnkBracket.newTree()
@@ -55,7 +60,11 @@ macro log_call(level: static LogLevel, origin: string,
   proc keyed(key, value: NimNode) =
     if key.kind notin {nnkIdent, nnkSym, nnkStrLit, nnkAccQuoted}:
       macros.error("a log value's key is a name or a string", key)
-    let name = newLit(if key.kind == nnkStrLit: key.strVal else: $key.basename)
+    # A quoted key is a keyword: `template` = x.
+    let name = newLit(case key.kind
+                      of nnkStrLit: key.strVal
+                      of nnkAccQuoted: $key[0]
+                      else: $key.basename)
     values.add nnkTupleConstr.newTree(name, newCall(bindSym"log_value", value))
   for part in parts:
     case part.kind
@@ -78,7 +87,9 @@ macro log_call(level: static LogLevel, origin: string,
   let values_arg =
     if values.len == 0: quote do: newSeq[LogValue]()
     else: values
-  result.add newCall(bindSym"emit", newLit(level), texts, values_arg, origin)
+  let has_text = newLit(texts.len > 0 or values.len == 0)
+  result.add newCall(bindSym"emit", newLit(level), texts, values_arg, origin,
+                     has_text)
 
 template debug*( parts: varargs[untyped] ) =
   if log_level <= lvlDebug:

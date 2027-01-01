@@ -35,6 +35,8 @@ type
     workflow*: seq[string]     ## The workflows it was logged in, outermost
                                ## first; empty outside of any
     step*: string              ## The step it was logged in, or ""
+    has_text*: bool            ## False for a call of keyed values only,
+                               ## which the terminal does not show
 
   LogValue* = tuple
     key: string
