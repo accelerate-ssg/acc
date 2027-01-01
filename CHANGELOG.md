@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `acc dev` serves `.xml` as `application/xml`, `.mjs` as `text/javascript` and
   `.webmanifest` as `application/manifest+json` instead of
   `application/octet-stream`.
+- The kqueue file watcher (macOS, BSD) hands the event kinds a watch asks for
+  on to the watches it makes for subdirectories. No caller sets them, so
+  nothing behaves differently today.
 
 ## [0.5.0] - 2026-12-31
 
