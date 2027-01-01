@@ -13,7 +13,7 @@
 ## writes them all when the workflows are done, or before something that may
 ## look for them on disk.
 
-import std/[cpuinfo, os, sets, strutils, tables, typedthreads]
+import std/[cpuinfo, monotimes, os, sequtils, sets, strutils, tables, times, typedthreads]
 
 import ./config
 import ./logger
@@ -162,7 +162,13 @@ proc run_jobs(mode: OutputMode, jobs: var seq[OutputJob]) =
 proc copy_outputs*(state: State, jobs: var seq[OutputJob]) =
   ## Copy each job's `source` to its `path`, creating directories as needed.
   ## A copy that fails leaves the job's `error` set; the others still happen.
+  let start = getMonoTime()
   run_jobs(state.config.outputMode, jobs)
+  if jobs.len > 0:
+    notice {event: "files_copied", files: jobs.len,
+            failed: jobs.countIt(it.error.len > 0),
+            mode: $state.config.outputMode,
+            duration_ms: (getMonoTime() - start).inMilliseconds.int}
 
 proc copy_job*(source, path: string): OutputJob =
   OutputJob(source: source, path: path)
@@ -194,12 +200,18 @@ proc write_pages*(state: State) =
   for output, html in pages.mpairs:
     outputs.add(output)
     jobs.add(OutputJob(path: state.output_path(output), content: html.addr))
+  let start = getMonoTime()
   run_jobs(state.config.outputMode, jobs)
+  if jobs.len > 0:
+    notice {event: "pages_written", pages: jobs.len,
+            failed: jobs.countIt(it.error.len > 0),
+            mode: $state.config.outputMode,
+            duration_ms: (getMonoTime() - start).inMilliseconds.int}
   for i, job in jobs:
     if job.error.len == 0:
       state.written_outputs.incl(outputs[i])
     else:
-      error "Failed writing ", outputs[i], ": ", job.error
+      error "Failed writing ", page = outputs[i], ": ", error = job.error
       failed.add(outputs[i])
       state.failures.add(BuildFailure(page: outputs[i], message: job.error))
   if failed.len > 0:

@@ -1056,19 +1056,19 @@ proc message(ctx: ptr JSContext, argc: cint,
 proc console_log(ctx: ptr JSContext, this: JSValue, argc: cint,
                  argv: JSArguments): JSValue {.cdecl, raises: [].} =
   guarded(ctx):
-    info "", ctx.message(argc, argv)
+    info "", line = ctx.message(argc, argv), {source: "console"}
     JS_UNDEFINED
 
 proc console_warn(ctx: ptr JSContext, this: JSValue, argc: cint,
                   argv: JSArguments): JSValue {.cdecl, raises: [].} =
   guarded(ctx):
-    warn "", ctx.message(argc, argv)
+    warn "", line = ctx.message(argc, argv), {source: "console"}
     JS_UNDEFINED
 
 proc console_error(ctx: ptr JSContext, this: JSValue, argc: cint,
                    argv: JSArguments): JSValue {.cdecl, raises: [].} =
   guarded(ctx):
-    error "", ctx.message(argc, argv)
+    error "", line = ctx.message(argc, argv), {source: "console"}
     JS_UNDEFINED
 
 # ─── What only a script: step may do ─────────────────────────────────

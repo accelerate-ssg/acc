@@ -47,7 +47,7 @@ proc add_stale(state: State, stale: HashSet[uint32]) =
       # rendered again and so processed again, from a clean start.
       let (script, output) = parse_script_label(label)
       if output != "":
-        debug "Stale: ", output, ", for what ", script, " read"
+        debug "Stale: ", page = output, ", for what ", script = script, " read"
         state.render_filter.pages.incl(output)
     # "@router" staleness is covered by the route-set diff, and a stale
     # "@step" is a step other than an engine, which renders no page;
@@ -79,7 +79,8 @@ proc compute_stale*(state: State) =
   state.render_filter.pages.incl(state.unfinished.pages)
 
   if state.changed_content.len > 0 and not state.has_previous_build:
-    notice "No previous build to narrow against; rendering everything."
+    notice "No previous build to narrow against; rendering everything.",
+      {reason: "no previous build"}
     state.render_filter.all = true
     return
 
@@ -165,7 +166,7 @@ proc ensure_render_filter*(state: State, step: Step) =
     removed.sort()
 
     if added.len > 0:
-      notice "New page(s): ", added.join(", ")
+      notice "New page(s): ", added.join(", "), {pages: added.len, outputs: added}
       for output in added:
         state.render_filter.pages.incl(output)
 
@@ -173,12 +174,12 @@ proc ensure_render_filter*(state: State, step: Step) =
       let path = state.output_path(output)
       if path.fileExists:
         removeFile(path)
-        notice "Removed page: ", output
+        notice "Removed page: ", page = output
       state.removed_outputs.add(output)
 
   if not state.render_filter.all and
      (state.changed_content.len > 0 or state.context_changed):
     var pages = toSeq(state.render_filter.pages)
     pages.sort()
-    notice "Rendering ", $pages.len, " page(s) for this change"
-    debug "Pages: ", pages.join(", ")
+    notice "Rendering ", pages = pages.len, " page(s) for this change"
+    debug "Pages: ", pages.join(", "), {outputs: pages}

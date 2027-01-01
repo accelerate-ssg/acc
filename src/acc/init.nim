@@ -45,7 +45,7 @@ proc is_empty( path: string ): bool =
     return false
 
 proc init*( root: string ) =
-  info "Initializing new project in ", root
+  info "Initializing new project in ", directory = root
 
   # Initializing a directory that does not exist yet is fine — create it
   # rather than failing later at the config write.
@@ -60,9 +60,9 @@ proc init*( root: string ) =
     let config_path = root / "acc.yaml"
     try:
       config_path.writeFile( config_template )
-      notice "Created configuration file: ", config_path
+      notice "Created configuration file: ", file = config_path
     except IOError as e:
-      error "Failed to create configuration file: ", e.msg
+      error "Failed to create configuration file: ", error = e.msg
       quit(1)
   else:
     error "Directory is not empty. Please choose an empty directory."

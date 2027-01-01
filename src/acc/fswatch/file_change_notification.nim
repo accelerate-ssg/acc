@@ -1,4 +1,5 @@
 import os
+import ../../accelerate/logger
 
 when defined(windows):
   import winlean
@@ -77,7 +78,7 @@ when defined(windows):
     )
 
     if dirHandle == INVALID_HANDLE_VALUE:
-      echo "[fswatch] Failed to open directory: ", watchPath
+      warn "[fswatch]", "Failed to open directory: ", path = watchPath
       return
 
     var buffer = alloc0(4096)
@@ -90,7 +91,7 @@ when defined(windows):
         NOTIFY_FILTER,
         addr bytesReturned, nil, nil
       ) == 0:
-        echo "[fswatch] ReadDirectoryChangesW failed"
+        warn "[fswatch]", "ReadDirectoryChangesW failed"
         break
 
       if bytesReturned == 0:

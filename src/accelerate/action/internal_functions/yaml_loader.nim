@@ -282,8 +282,8 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
   # working for anything reading it by a longer path, but the file is not
   # reachable under its own name.
   if key.len == 1 and key[0] in RESERVED_CONTEXT_KEYS:
-    warn "Content file ", relative_path, " binds the reserved context key '",
-      key[0], "'; templates will see the value the render pass ",
+    warn "Content file ", file = relative_path, " binds the reserved context key '",
+      key = key[0], "'; templates will see the value the render pass ",
       "sets there instead. Rename the file or nest it under a directory."
   # The file is parsed into an arena of its own first, so one that does not
   # parse leaves the context as it was.
@@ -300,20 +300,20 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
     content =
       if testing: loadContent(absolute_path, state.read_source(absolute_path), visitor)
       else: loadContent(absolute_path, state.read_source(absolute_path))
-  except IOError:
-    fatal "Error reading file ", absolute_path
+  except IOError as e:
+    fatal "Error reading file ", file = absolute_path, {error: e.msg}
     raise
-  except OSError:
-    fatal "Error opening file ", absolute_path
+  except OSError as e:
+    fatal "Error opening file ", file = absolute_path, {error: e.msg}
     raise
-  except YamlParserError:
-    fatal "Error parsing file ", absolute_path
+  except YamlParserError as e:
+    fatal "Error parsing file ", file = absolute_path, {error: e.msg}
     raise
-  except YamlConstructionError:
-    fatal "Error constructing node tree ", absolute_path
+  except YamlConstructionError as e:
+    fatal "Error constructing node tree ", file = absolute_path, {error: e.msg}
     raise
-  except CatchableError:
-    fatal "Unknown exception!"
+  except CatchableError as e:
+    fatal "Unknown exception!", {file: absolute_path, error: e.msg}
     raise
   # One consumer per file: its write set is what a change to this file
   # invalidates. Loading merges into any subtree already bound at the
@@ -325,9 +325,9 @@ proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: stri
   state.context.arena.pushOrigin(origin)
   try:
     state.context.mergePath(key, content.arena, content.root)
-  except CatchableError:
+  except CatchableError as e:
     # Such as a key inside one that holds a scalar.
-    fatal "Unknown exception!"
+    fatal "Unknown exception!", {file: absolute_path, error: e.msg}
     raise
   finally:
     state.context.arena.popOrigin()
@@ -467,15 +467,19 @@ proc run*(step: Step, state: State) =
   else:
     state.context.script_keys = @[]
 
+  var parsed = 0
   for i, file in files:
     if not state.loads_changes_only or i in selected or i in for_scripts:
-      notice "Parsing: ", file
+      notice "Parsing: ", file = file
+      inc parsed
       state.parse(stack, content_dir / file, file)
       # These went to nodes that no page has read yet. `settle_context` finds
       # what is different about them.
       if state.loads_changes_only and state.context.is_aside(keys[i]):
         state.context.arena.clearTracking(
           state.context.consumer("@load " & content_dir / file))
+  notice {event: "step_result", module: "yaml", files: parsed,
+          changes_only: state.loads_changes_only}
 
 proc loaded_key*(state: State, absolute_path: string): seq[string] =
   ## The key a content file is loaded at, resolved the way run() loads it,
@@ -515,7 +519,7 @@ proc unload*(state: State, absolute_path: string) =
     return
 
   notice "Unloading removed content: ",
-    absolute_path.relative_to(state.config.directories.content)
+    file = absolute_path.relative_to(state.config.directories.content)
   discard state.context.track("@load " & absolute_path)
   try:
     state.context.unbindPath(key)

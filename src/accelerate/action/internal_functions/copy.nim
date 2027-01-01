@@ -75,7 +75,7 @@ proc run*(step: Step, state: State) =
   var failed: seq[string]
   for i, relative_path in copied:
     if jobs[i].error.len > 0:
-      error "Failed copying ", relative_path, ": ", jobs[i].error
+      error "Failed copying ", file = relative_path, ": ", error = jobs[i].error
       failed.add(relative_path)
       continue
     # A copied asset is an output like a rendered page, so it belongs in
@@ -94,6 +94,7 @@ proc run*(step: Step, state: State) =
   # does not clean the destination first, so a deleted asset stayed on disk
   # and stayed deployed — the serving image is built from the whole
   # directory — while being absent from removed_outputs.
+  var removed = 0
   for (source, output) in state.context.previous_outputs:
     # What this build has produced is not stale, whichever step did it.
     if not source.matches(glob) or output in present or
@@ -102,5 +103,8 @@ proc run*(step: Step, state: State) =
     let stale = state.output_path(output)
     if stale.fileExists:
       removeFile(stale)
-      notice "Removed asset: ", output
+      notice "Removed asset: ", output = output
     state.removed_outputs.add(output)
+    inc removed
+  notice {event: "step_result", module: "copy", files: copied.len,
+          removed: removed}

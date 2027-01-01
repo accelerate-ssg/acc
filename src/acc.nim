@@ -91,7 +91,7 @@ proc build*(site: Site, command: Command) =
       error "--using=mtime compares against a cached previous build, and there is none yet."
       quit(1)
   else:
-    error "Unknown change strategy: ", command.strategy,
+    error "Unknown change strategy: ", strategy = command.strategy,
       " (expected full, git or mtime)"
     quit(1)
 
@@ -99,9 +99,9 @@ proc run(site: Site, name: string) =
   if name == "":
     error "No workflow specified. Use: acc run <workflow_name>"
     return
-  notice "Running workflow: ", name
+  notice "Running workflow: ", workflow = name
   if not site.config.workflows.anyIt(it.name == name):
-    error "Workflow '", name, "' not found in config"
+    error "Workflow '", workflow = name, "' not found in config"
     return
   finish site.run_workflow(name)
 

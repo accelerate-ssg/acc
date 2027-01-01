@@ -147,7 +147,7 @@ proc resolve(store: ContextStore, local, repo_path: string): string =
     if code == 0 and sha.len >= SHA_LENGTH:
       result = sha[0 ..< SHA_LENGTH]
     else:
-      warn "git_object_id: ", repo_path, " is not in the checked-out commit, so its object id renders empty."
+      warn "git_object_id: ", file = repo_path, " is not in the checked-out commit, so its object id renders empty."
 
   store.git.shas[local] = result
   store.store_sha(local, result)
