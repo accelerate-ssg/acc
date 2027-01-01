@@ -4,6 +4,7 @@ import std/[options, os, sequtils, strutils]
 import docopt
 
 import ../accelerate
+import ./json_log
 from ./version import application_version
 
 const help = """
@@ -47,6 +48,9 @@ Build/Dev options:
 Options:
   -l, --log LEVEL        Log level: all, debug, info, warning, error,
                          fatal, silent [default: info]
+  --log-format FORMAT    How the log is written to stdout: text, in colour,
+                         or json, one object per line (`build` and `run`
+                         only) [default: text]
   -m, --show-me ASPECT   Dump internal state as JSON and exit
                          (config, files)
   -h, --help             Print this help message
@@ -64,6 +68,8 @@ type
     options*: SiteOptions
     workflow*: string
     log_level*: LogLevel
+    ## From `--log-format`: "text" or "json".
+    log_format*: string
     show_me*: string
     ## How `acc build` finds out what changed: "full" (default), "git", or
     ## "mtime" once the cache carries a baseline.
@@ -76,8 +82,10 @@ type
     port*: Option[int]
 
 proc fail*(message: string) {.noreturn.} =
+  ## Stop with exit code 1, saying why on stderr, and in the log's end record
+  ## under `--log-format json`.
   stderr.writeLine message
-  quit(1)
+  leave(1, message)
 
 proc parse_command_line*(argv = commandLineParams()): Command =
   let
@@ -121,6 +129,17 @@ proc parse_command_line*(argv = commandLineParams()): Command =
   of "fatal": result.log_level = lvlFatal
   of "silent": result.log_level = lvlNone
   else: discard
+
+  result.log_format = toLowerAscii($args["--log-format"])
+  case result.log_format
+  of "text": discard
+  of "json":
+    if result.action notin {ActionBuild, ActionRun}:
+      fail("--log-format json is for `acc build` and `acc run` only")
+    if result.show_me != "":
+      fail("--log-format json cannot be combined with --show-me")
+  else:
+    fail("Invalid --log-format " & $args["--log-format"] & ": expected text or json")
 
   # A directory is passed on as given, so that it means what the same value in
   # acc.yaml does: `read_config` keeps an absolute one and puts a relative one

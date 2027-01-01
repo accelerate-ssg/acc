@@ -6,7 +6,8 @@ import std/[json, options, sequtils, times]
 import ./accelerate
 import ./accelerate/logger
 import ./accelerate/config
-import ./acc/[changes, cli]
+import ./acc/[changes, cli, json_log]
+from ./acc/version import application_version
 import ./acc/[clean, dev_server, init]
 import ./accelerate/types/render_state/file_list
 
@@ -88,12 +89,13 @@ proc build*(site: Site, command: Command) =
       notice "Building everything: no previous build to continue from."
       finish site.build(found_at = now)
     else:
-      error "--using=mtime compares against a cached previous build, and there is none yet."
-      quit(1)
+      const message = "--using=mtime compares against a cached previous build, and there is none yet."
+      error message
+      leave(1, message)
   else:
     error "Unknown change strategy: ", strategy = command.strategy,
       " (expected full, git or mtime)"
-    quit(1)
+    leave(1, "Unknown change strategy: " & command.strategy)
 
 proc run(site: Site, name: string) =
   if name == "":
@@ -105,12 +107,24 @@ proc run(site: Site, name: string) =
     return
   finish site.run_workflow(name)
 
-proc main() =
-  setControlCHook( ctrl_c_handler )
-  init_logger()
-
-  var command = parse_command_line()
+proc start_log(command: Command) =
+  ## The terminal in colour, or JSON lines on stdout and nothing else there.
+  if command.log_format == "json":
+    var fields = @{
+      "command": %(if command.action == ActionRun: "run" else: "build"),
+      "version": %application_version,
+      "root": %command.root}
+    if command.action == ActionRun: fields.add ("run_workflow", %command.workflow)
+    else: fields.add ("strategy", %command.strategy)
+    start_json_log(command.log_level, fields)
+  else:
+    setControlCHook( ctrl_c_handler )
+    init_logger()
   set_log_level( command.log_level )
+
+proc main() =
+  var command = parse_command_line()
+  command.start_log()
 
   # `acc init` writes the config, so it does not read one. The other commands
   # do without one as well.
@@ -140,7 +154,12 @@ proc main() =
   of ActionInit: init(command.root)
   of ActionNone: discard
 
-  quit(0)
+  leave(0)
 
 when isMainModule:
-  main()
+  try:
+    main()
+  except Exception as e:
+    # Raised on, for the message and the exit code it has anyway.
+    crashed(e.msg)
+    raise
