@@ -181,7 +181,12 @@ hangs holds the build.
 
 **Logging.** Acc is silent until it is given a handler. A handler
 gets a `LogEntry` with the level, label, message and time, and for a debug entry
-the place in the source. It is called at once on the thread that builds, so it
+the place in the source. It also has the id of the thread that logged
+(`thread`), the workflows it was logged in, outermost first (`workflow`), the
+step (`step`, empty outside of one), and the values the call gave by name
+(`values`, pairs of a key and a `JsonNode`, in the order of the call): a number
+stays a number, a string a string, and so do bools and lists of strings. The
+message has the same text as before. It is called at once on the thread that builds, so it
 should do no more than put the entry in a queue. It must not raise, which the
 compiler checks, and must not log through acc.
 

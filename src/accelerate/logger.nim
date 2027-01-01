@@ -1,6 +1,6 @@
 import json, locks, times, streams, sequtils
 import strutils, terminal, colors
-import std/exitprocs
+import std/[exitprocs, macros]
 
 include logger/types
 
@@ -35,6 +35,30 @@ proc set_parsing_context*( context: string ) = {.gcsafe.}:
 
 proc get_parsing_context*(): string = {.gcsafe.}:
   parsing_context
+
+var
+  # The workflows and the step that the thread is in, for every entry it logs.
+  # Per thread: a worker of the build's logs as part of no step, and acc dev's
+  # server and watcher as part of no build.
+  log_workflows {.threadvar.}: seq[string]
+  log_step {.threadvar.}: string
+
+proc enter_workflow*( name: string ) =
+  ## Log what follows as part of workflow `name`, inside those entered before.
+  log_workflows.add name
+
+proc leave_workflow*() =
+  ## Back to the workflow `enter_workflow` was called in.
+  if log_workflows.len > 0: log_workflows.setLen(log_workflows.len - 1)
+
+proc enter_step*( label: string ): string =
+  ## Log what follows as part of step `label`. Gives the step there was, for
+  ## `leave_step`.
+  result = log_step
+  log_step = label
+
+proc leave_step*( outer = "" ) =
+  log_step = outer
 
 proc source_path*(filename: string): string =
   ## The part of a compile-time path from `/src/` on, or all of it when it

@@ -30,6 +30,16 @@ type
     context*: string           ## What was going on: "acc", or "rebuild"
     origin*: string            ## Where in the source, for a debug entry
     metadata*: JsonNode        ## For a log file; nil when there is none
+    values*: seq[LogValue]     ## The keyed values of the call, in call order
+    thread*: int               ## `getThreadId()` of the thread that logged
+    workflow*: seq[string]     ## The workflows it was logged in, outermost
+                               ## first; empty outside of any
+    step*: string              ## The step it was logged in, or ""
+
+  LogValue* = tuple
+    key: string
+    value: JsonNode            ## A string, integer, float, bool or array of
+                               ## strings as given; anything else as its `$`
 
   LogHandler* = proc (entry: LogEntry) {.closure, raises: [].}
     ## Takes the entries in a program that has acc inside it.

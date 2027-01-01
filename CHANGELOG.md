@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A log entry carries the id of the thread that logged it, the workflows and
+  the step it was logged in, and the values a log call gave by name, with their
+  type, as `LogEntry.thread`, `workflow`, `step` and `values`. A call names a
+  value with `key = value`, which is also in the text, or `{key: value}`, which
+  is not. The terminal output is unchanged.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added
