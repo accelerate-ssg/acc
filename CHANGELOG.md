@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing behaves differently today.
 - `read_config` is exported by `accelerate`, as `docs/library.md` says. A host
   program had to import `accelerate/config` to call it.
+- A content file that does not load fails the build with a message that names
+  the file and says what went wrong, and for one that cannot be merged, the
+  key. A malformed JSON file or a key below one that holds a scalar used to
+  end it with only "Unknown exception!" in the log.
 
 ## [0.5.0] - 2026-12-31
 

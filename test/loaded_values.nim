@@ -4,7 +4,7 @@
 ## one key, scalars that are not strings, and a file that does not parse.
 ## Each asserts the context after a real build.
 
-import std/[importutils, json, os, sequtils, tempfiles, times, unittest]
+import std/[importutils, json, os, sequtils, strutils, tempfiles, times, unittest]
 
 import accelerate
 import accelerate/state as state_module
@@ -204,3 +204,21 @@ suite "values tested while content is loaded":
     content("b/c.yml", "y: 2\n")
     content("d.json", """{"z": 3}""")
     check open_site(root).built == %*{"a": {"x": 1}, "b": {"c": {"y": 2}}}
+
+  test "a content file that fails to load names itself in the build's message":
+    configure(both_step)
+    content("bad.json", """{"a": [1, 2}""")
+    let outcome = accelerate.build(open_site(root))
+    check outcome.failed
+    check "content/bad.json" in outcome.message.replace('\\', '/')
+    check "Unknown exception" notin outcome.message
+
+    # A key inside one that holds a scalar.
+    removeFile(root / "content/bad.json")
+    content("a.yaml", "b: 1\n")
+    content("a/b/c.yaml", "d: 2\n")
+    let merged = accelerate.build(open_site(root))
+    checkpoint merged.message
+    check merged.failed
+    check "content/a/b/c.yaml" in merged.message.replace('\\', '/')
+    check "a.b.c" in merged.message
