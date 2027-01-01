@@ -386,8 +386,12 @@ acc build --log-format json
 
 Text is the default, and `json` is refused with any other command and with
 `--show-me`. `--log` sets the level for both formats. In JSON, stdout has the
-lines and nothing else: what a `command:` step or anything else prints there
-goes to stderr instead, as do the messages of a failed build.
+lines and nothing else. What a `command:` step or a script's `exec` prints is
+in the log, one `info` entry per line of output, with the text as `line` and
+`stream: "combined"` (stdout and stderr are read as one), under the step it
+ran in. The command then has nothing to read on stdin, and a workflow's `env:`
+is its environment rather than acc's. Anything else that writes to stdout goes
+to stderr instead, as do the messages of a failed build.
 
 A short build gives lines like these (shortened):
 
@@ -437,6 +441,9 @@ has lost none it wrote. **A stream without `end` means the process died** in
 a way nothing can catch: a segmentation fault, `abort` or SIGKILL. The last
 `step_start` without a `step_end` says where it was. A command step that was
 running when acc was stopped is not stopped with it.
+
+On Windows acc catches no signals: a build stopped there, by Ctrl-C or by
+another process, writes no `end`.
 
 To fold the lines into a tree, put each under the path of its `workflow`, and
 inside that under its `step`: `workflow_start` and `workflow_end` are inside

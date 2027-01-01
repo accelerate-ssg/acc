@@ -23,9 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are listed in `docs/library.md`.
 - `acc build --log-format json` and `acc run --log-format json` write the log
   to stdout as one JSON object per line, for a build server to collect, and
-  nothing else there: what a command step prints goes to stderr. The first line
+  nothing else there: what a command step prints is logged, a line per entry
+  with `line` and `stream`, in its step. The first line
   is a `start` record and the last an `end` record with the status and exit
-  code, written also for a failed build, SIGINT, SIGTERM and a crash, and also
+  code, written also for a failed build, SIGINT, SIGTERM (not on Windows) and a crash, and also
   under `--log silent`. Text stays the default. See `docs/builds.md`.
 
 ### Changed

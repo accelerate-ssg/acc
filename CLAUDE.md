@@ -412,13 +412,16 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 - `acc --log-format json` (`src/acc/json_log.nim`) is a log handler of the
   command's: one line per entry, built whole and written with one `write` under
   a lock, no queue and no thread for it. It moves stdout to a descriptor of its
-  own and points fd 1 at stderr, so nothing else lands between the lines. The
+  own and points fd 1 at stderr, so nothing else lands between the lines. It
+  also opens the site without `owns_process`, so a command's output is read and
+  logged as for a library host, and `env:` reaches commands through their
+  environment rather than `putEnv`. The
   command's `start` and `end` records go past the level. Every way out of
   `build` and `run` goes through `leave` (`fail` does), so `end` is written
   once; a crash reaching `main` writes it through `crashed`, and SIGINT/SIGTERM
   through a thread that a signal handler wakes by a pipe, since the handler
   itself must not take the lock. The end is lost only to a segfault, `abort`
-  or SIGKILL
+  or SIGKILL, and on Windows, which has no signal handling here, to any stop
 
 ### Dependencies
 
