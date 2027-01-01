@@ -416,7 +416,7 @@ The build still exits 0, so check the log. The usual causes:
   [configuration](configuration.md#load-in-one-workflow-render-in-a-later-one).
 - The path does not match the content. `content/sv/posts.yaml` is `sv.posts`,
   not `posts`.
-- The `@yaml` glob does not match the file, so it was never loaded. Each
+- The `@yaml` or `@json` glob does not match the file, so it was never loaded. Each
   loaded file is logged as `Parsing: <path>`.
 
 A template whose collection exists but whose entries all lack the naming

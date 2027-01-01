@@ -131,6 +131,9 @@ proc start(state: State) =
   state.tracked_scripts.clear()
   state.loads_changes_only = false
   state.loaded_keys = @[]
+  state.load_plan = @[]
+  state.load_planned = false
+  state.gone_keys = @[]
   state.command_ran = false
   state.context_changed = false
   state.render_filter = RenderFilter()

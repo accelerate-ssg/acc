@@ -27,7 +27,8 @@ workflows:
       - module: "@copy"
         glob: "**/*.{css,js,svg,webp,woff2}"
       - module: "@yaml"
-        glob: "**/*.{yml,yaml,json}"
+        glob: "**/*.{yml,yaml}"
+      - module: "@json"
 
   - name: "render"
     steps:
@@ -65,7 +66,7 @@ given. acc has no defaults for them, so name all of them.
 |---|---|
 | `src` | Templates, partials and static assets. A template's path here is its page's path, see [routing](routing.md). |
 | `destination` | The built site. `acc dev` serves it and `acc clean` deletes it. acc keeps a [build id](builds.md#one-cache-one-output-directory) next to it, such as `public.build-id`. |
-| `content` | The content files `@yaml` loads, see [content](content.md). |
+| `content` | The content files `@yaml` and `@json` load, see [content](content.md). |
 | `config` | acc's own directory, `.acc` by convention. |
 | `work` | The build cache (`context.cache`), its build id and the build manifest (`manifest.json`). `acc clean` deletes it. |
 | `scripts` | Where a `script:` step's path is resolved. |
@@ -120,6 +121,8 @@ one workflow by name:
 ```sh
 acc run load
 ```
+
+A name the file does not define stops it with exit code 1.
 
 ### Load in one workflow, render in a later one
 

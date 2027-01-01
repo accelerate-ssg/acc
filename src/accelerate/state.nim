@@ -5,6 +5,8 @@ import ./run_command
 import ./types/render_state
 import ./types/context_store
 import ./types/content_overlaps
+import ./types/value_tests
+import arena_context_store
 export render_state
 export context_store
 
@@ -22,6 +24,35 @@ type
       ## narrow against.
     pages*: HashSet[string]
       ## Otherwise: output paths to render.
+
+  ContentSource* = object
+    ## What one loader step binds at one key: a file, for `@yaml` and `@json`.
+    ## The planner in content_plan.nim knows sources, not where they come from.
+    id*: string
+      ## Unique in the build and the same from one build to the next: the
+      ## `@load <id>` consumer and the origin are named after it. A file's
+      ## absolute path.
+    name*: string
+      ## How the log names it.
+    key*: seq[string]
+      ## Where it is bound, with its step's prefix.
+    changed*: proc (): bool {.closure.}
+      ## Whether it may have changed since the last build. Asked only of one
+      ## that build loaded. A loader that cannot tell cheaply answers true:
+      ## the merge records as written only the nodes that differ.
+    load*: proc (visitor: var LoadVisitor, testing: bool):
+                tuple[arena: Arena, root: NodeId] {.closure.}
+      ## Its content, in an arena of its own, with the visitor testing each
+      ## value when `testing`. Raises what reading or parsing it raises.
+
+  LoaderShare* = object
+    ## What one step that loads content loads in a build: its sources in the
+    ## order they load in, and which of them to load.
+    workflow*: string
+    step*: Step
+    sources*: seq[ContentSource]
+    load*: HashSet[int]
+    ran*: bool
 
   Unfinished* = object
     ## What a failed build has left for the next one to do.
@@ -71,11 +102,17 @@ type
     ## context holds the content as it was then, with its Markdown converted.
     ## None when that cannot be said, and everything has to be loaded.
     content_stamp*: Option[Time]
-    ## Whether `@yaml` loaded only what changed in this build, and the keys of
+    ## Whether the content loader (`@yaml`, `@json`) loaded only what changed in this build, and the keys of
     ## the files it did load. The rest of the content is in the context as the
     ## build that loaded it left it, with its Markdown converted.
     loads_changes_only*: bool
     loaded_keys*: seq[seq[string]]
+    ## The loader steps of this build, planned together when the first of
+    ## them runs. Empty until then.
+    load_plan*: seq[LoaderShare]
+    ## The keys the content files removed before this build were bound at.
+    gone_keys*: seq[seq[string]]
+    load_planned*: bool
     ## For `content_overlaps(parse_unseen = true)` only, which `acc dev` asks
     ## and no build: the content files it parsed again whose records are still
     ## cleared, and the overlaps found among them then. They have not been

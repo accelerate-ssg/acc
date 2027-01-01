@@ -179,19 +179,29 @@ A selective build continues from the context in the cache, and loads only the
 content files that changed. These are loaded along with them:
 
 - files that share a key with one that changed, such as `shop.yaml` and
-  `shop/list.yaml`
+  `shop/list.yaml`, also when different steps load them
 - files with a top-level key that a `script:` step changed in the build before,
   so that the script finds them as they are on disk
 
 All content is loaded when that is not enough to go by:
 
 - after a build that failed
-- when a `command:` step runs before `@yaml`, since it may have written content
-- when a `script:` step runs before `@yaml` or `@markdown`, or comes after a
-  step that renders or processes pages, or is in the same workflow as one
-- when more than one step is an `@yaml` step
+- when a `command:` step runs before the last step that loads content, since it
+  may have written content
+- when a `script:` step runs before the last step that loads content or before
+  `@markdown`, or comes after a step that renders or processes pages, or is in
+  the same workflow as one. One between two loading steps may write a file the
+  later one loads
+- when a step that loads content comes after one that renders or processes
+  pages
 
 So put scripts in a workflow of their own between the content and the pages.
+
+With several steps that load content, the files of all of them are chosen
+together before the first one loads, and each step then loads its own, in its
+place in the workflows. A file is loaded at the key its own step gives it, with
+that step's `context_path_prefix`, and a file that two steps load is loaded at
+both keys.
 
 A plain `acc build` loads everything, and leaves nothing of earlier builds in
 the cache.
@@ -373,4 +383,5 @@ acc build --show-me files --log silent
 ```
 
 `--log` sets how much is logged: `all`, `debug`, `info` (the default),
-`warning`, `error`, `fatal` or `silent`.
+`warning`, `error`, `fatal` or `silent`. Any other value stops `acc` with exit
+code 1 before it does anything.

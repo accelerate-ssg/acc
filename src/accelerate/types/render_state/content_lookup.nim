@@ -57,7 +57,7 @@ proc content_item*(arena: Arena, root: NodeId, lookup: ContentLookup): NodeId =
 proc content_items*(arena: Arena, root: NodeId, lookup: ContentLookup): seq[NodeId] =
   ## An index page's entries: the mapping values of its directory's node, but
   ## the one under `index`, which is the index page's own content. Ordered by
-  ## key: `@yaml` loads files in the order `walkDirRec` gives them, which is
+  ## key: `@yaml` and `@json` load files in the order `walkDirRec` gives them, which is
   ## the file system's and not sorted, and a file
   ## that a selective build adds is bound after the others, where a full
   ## build would have put it in between.

@@ -97,12 +97,10 @@ proc build*(site: Site, command: Command) =
 
 proc run(site: Site, name: string) =
   if name == "":
-    error "No workflow specified. Use: acc run <workflow_name>"
-    return
+    fail("No workflow specified. Use: acc run <workflow_name>")
   notice "Running workflow: ", name
   if not site.config.workflows.anyIt(it.name == name):
-    error "Workflow '", name, "' not found in config"
-    return
+    fail("Workflow '" & name & "' not found in config")
   finish site.run_workflow(name)
 
 proc main() =

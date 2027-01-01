@@ -1,7 +1,7 @@
 # Content
 
 Content is the data a site is built from: YAML and JSON files in the
-`content` directory, loaded by the [`@yaml`](modules.md#yaml) step into one
+`content` directory, loaded by the [`@yaml`](modules.md#yaml) and [`@json`](modules.md#json) steps into one
 tree, the build context. Templates read from that tree and
 [routing](routing.md) pages over it.
 
@@ -134,6 +134,11 @@ every platform builds the same context:
   `-` before `.`, so `b-x.yaml` comes before `b.yaml`.
 - Where two files load into the same key, the later one wins: `blog.yaml`
   loads before `blog/first.yaml`, which is why the directory wins above.
+
+That is the order within one step. With more than one step that loads content,
+such as [`@yaml`](modules.md#yaml) and [`@json`](modules.md#json), each step
+loads all its files before the next one starts, so a file of a later step wins a
+key it shares with one of an earlier step, whatever their paths.
 
 ## Two files, one value
 

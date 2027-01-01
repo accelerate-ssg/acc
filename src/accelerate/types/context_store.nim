@@ -8,7 +8,7 @@
 ## write-back (`applyScriptChanges`) and `toJson`.
 ##
 ## What stores values here also runs the tests that steps declared on them
-## (value_tests.nim), so those steps are handed their values: the `@yaml`
+## (value_tests.nim), so those steps are handed their values: the `@yaml` or `@json`
 ## loader as it parses, a script's changes and `@markdown` with `test_values`.
 
 import std/[algorithm, json, sequtils, sets, strutils, tables, streams, times, os, options]
@@ -61,6 +61,10 @@ type
     git*: GitLookup
     ## The top-level keys that the `script:` steps of the last build wrote.
     script_keys*: seq[string]
+    ## The keys each content source was bound at, by the id its `@load`
+    ## consumer is named after: recorded when it is bound, so that what was
+    ## loaded, and where, is read back rather than worked out again.
+    loaded_at*: OrderedTable[string, seq[seq[string]]]
     ## While a build that loads only changed content has not come to its pages:
     ## what was at the keys it loads and its scripts write. See `set_aside`.
     sets_aside*: bool
@@ -607,7 +611,7 @@ proc applyScriptChanges*(ctx: ContextStore, j: JsonNode,
 # ─── Cache ───────────────────────────────────────────────────────────
 
 const ContextCacheMagic = 0x41434343'u32  # "ACCC"
-const ContextCacheVersion* = 6'u32
+const ContextCacheVersion* = 7'u32
 
 proc writeStr(s: Stream, v: string) =
   s.write(uint32(v.len))
@@ -645,6 +649,13 @@ proc saveCache*(ctx: ContextStore, path: string, stamp: Time) =
   s.write(uint32(ctx.script_keys.len))
   for key in ctx.script_keys:
     s.writeStr(key)
+  s.write(uint32(ctx.loaded_at.len))
+  for id, keys in ctx.loaded_at:
+    s.writeStr(id)
+    s.write(uint32(keys.len))
+    for key in keys:
+      s.write(uint32(key.len))
+      for atom in key: s.writeStr(atom)
   ctx.arena.saveArena(s)
 
 proc loadCache*(path: string): Option[tuple[store: ContextStore, stamp: Time]] =
@@ -677,11 +688,21 @@ proc loadCache*(path: string): Option[tuple[store: ContextStore, stamp: Time]] =
     var script_keys: seq[string] = @[]
     for i in 0 ..< int(s.readUint32()):
       script_keys.add(s.readStr())
+    var loaded_at: OrderedTable[string, seq[seq[string]]]
+    for i in 0 ..< int(s.readUint32()):
+      let id = s.readStr()
+      var keys: seq[seq[string]]
+      for k in 0 ..< int(s.readUint32()):
+        var key: seq[string]
+        for a in 0 ..< int(s.readUint32()): key.add(s.readStr())
+        keys.add(key)
+      loaded_at[id] = keys
     let store = ContextStore(arena: loadArena(s), root: root,
                              previous_outputs: outputs,
                              files: files,
                              partials: partials,
-                             script_keys: script_keys)
+                             script_keys: script_keys,
+                             loaded_at: loaded_at)
     for name in names:
       discard store.consumer(name)
     result = some((store, stamp))

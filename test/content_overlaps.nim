@@ -523,3 +523,45 @@ suite "acc dev parses the files a rebuild loaded again":
     check output_of(root) == output
     check site.state.context.arena.accesses.len == records
     check site.loaded_content == loaded
+
+suite "Overlaps between two loader steps":
+  proc two_steps(files: openArray[(string, string)], prefix: string): Site =
+    let root = make_site(files)
+    write(root / "acc.yaml", """
+manifest_version: v1
+directories: {src: src, content: content, destination: public, work: work}
+workflows:
+  - name: build
+    steps:
+      - {module: '@yaml', glob: '**/*.yaml'}
+      - {module: '@yaml', glob: '**/*.json'""" & prefix & """}
+      - {module: '@liquid', glob: '**/*.liquid'}
+""")
+    result = open_site(root)
+    check not result.build().failed
+
+  const across = [("shop.yaml", "list:\n  title: outer\n"),
+                  ("shop/list.json", "{\"title\": \"inner\"}")]
+
+  test "a file of one step below a file of the other, in a full build and after an edit":
+    let site = two_steps(across, "")
+    defer: removeDir(site.directories.root)
+    let expected = @[(path: "shop.list.title",
+                      files: @["content/shop.yaml", "content/shop/list.json"],
+                      winner: "content/shop/list.json")]
+    check site.found == expected
+    write(site.directories.root / "content/shop/list.json", "{\"title\": \"changed\"}")
+    site.built(["content/shop/list.json"])
+    check site.state.loaded_keys.len == 2
+    check site.found(parse_unseen = true) == expected
+
+  test "the same files under different prefixes do not overlap":
+    let site = two_steps(across, ", context_path_prefix: data")
+    defer: removeDir(site.directories.root)
+    check site.found.len == 0
+    check site.context == %*{"shop": {"list": {"title": "outer"}},
+                             "data": {"shop": {"list": {"title": "inner"}}}}
+    write(site.directories.root / "content/shop/list.json", "{\"title\": \"changed\"}")
+    site.built(["content/shop/list.json"])
+    check site.state.loaded_keys == @[@["data", "shop", "list"]]
+    check site.found(parse_unseen = true).len == 0

@@ -14,7 +14,8 @@ than those [every step takes](configuration.md#steps), such as `comment` and
 | Module | Does |
 |---|---|
 | [`@copy`](#copy) | Copies files from `src` to `destination` unchanged |
-| [`@yaml`](#yaml) | Loads content files into the build context |
+| [`@yaml`](#yaml) | Loads YAML content files into the build context |
+| [`@json`](#json) | Loads JSON content files into the build context |
 | [`@markdown`](#markdown) | Converts Markdown strings in the context to HTML |
 | [`@liquid`](#liquid-and-mustache) | Renders `.liquid` templates |
 | [`@mustache`](#liquid-and-mustache) | Renders `.mustache` templates |
@@ -61,12 +62,12 @@ where templates and [routing](routing.md) read them.
 
 ```yaml
 - module: "@yaml"
-  glob: "**/*.{yml,yaml,json}"
+  glob: "**/*.{yml,yaml}"
 ```
 
 | Option | Default | |
 |---|---|---|
-| `glob` | none | Relative to `content`. Without it nothing is loaded, silently. |
+| `glob` | `**/*.{yml,yaml}` | Relative to `content`. JSON files are loaded by [`@json`](#json) |
 | `context_path_prefix` | none | A dotted path to load every file under |
 
 Each file is loaded at a key taken from its path, so `content/sv/about.yaml`
@@ -85,6 +86,39 @@ With a prefix, the same file lands one level further down:
 
 Files ending in `.json` are parsed as JSON and everything else as YAML. A
 file that does not parse stops the build.
+
+## @json
+
+Loads JSON content files, as `@yaml` loads YAML ones: the same keys, options
+and merging, with the default glob `**/*.json`.
+
+```yaml
+- module: "@yaml"
+- module: "@json"
+```
+
+| Option | Default | |
+|---|---|---|
+| `glob` | `**/*.json` | Relative to `content` |
+| `context_path_prefix` | none | A dotted path to load every file under |
+
+`@json` is the step for JSON. An `@yaml` step whose own `glob` names `.json`
+files still loads them, parsed as JSON, as before.
+
+The two steps load their files one after the other, not as one list in the
+order of their paths. Where a YAML and a JSON file set the same key, the file
+of the later step wins: with `@yaml` before `@json`, `a.json` wins over
+`a.yaml`, where one `@yaml` step naming both loads `a.json` first and lets
+`a.yaml` win.
+
+So replacing one `@yaml` step whose glob names `.json` files by `@yaml` and
+`@json` can change which file wins such a key. Like any change to `acc.yaml`,
+the switch goes unnoticed by `--using=mtime` and by a running `acc dev`: build
+once without `--using`, or restart `acc dev`.
+
+A rebuild with both steps still loads only the files that changed and those
+that share a key with them, whichever step loads them; see
+[builds](builds.md#what-is-loaded).
 
 ## @markdown
 

@@ -1,3 +1,4 @@
+from std/json import JsonParsingError
 import std/[algorithm, options, os, sequtils, sets, strutils, tables, times]
 import yaml/[data, hints, native, parser, stream]
 import ../../logger
@@ -6,8 +7,7 @@ import ../../portable_path
 import ../../state as state_module
 import ../../config
 import arena_context_store
-import ./[step_helpers, key_stack]
-import ../../page_context
+import ./[step_helpers, key_stack, content_plan]
 import ../../plugins/registry
 import ../../types/value_tests
 
@@ -271,254 +271,165 @@ proc loadContent*(path, data: string, visitor: var LoadVisitor):
   else:
     result.root = result.arena.loadJson(data, visitor)
 
-proc parse(state: State, stack: var KeyStack, absolute_path, relative_path: string) =
-  stack.mark()
-  stack.add_file_path(relative_path)
-  let key = stack.atoms
-  stack.clear()
-  state.loaded_keys.add(key)
-  # The render pass binds these keys per page, so a file loaded at one of
-  # them is shadowed in every template. Loading it anyway keeps the build
-  # working for anything reading it by a longer path, but the file is not
-  # reachable under its own name.
-  if key.len == 1 and key[0] in RESERVED_CONTEXT_KEYS:
-    warn "Content file ", relative_path, " binds the reserved context key '",
-      key[0], "'; templates will see the value the render pass ",
-      "sets there instead. Rename the file or nest it under a directory."
-  # The file is parsed into an arena of its own first, so one that does not
-  # parse leaves the context as it was.
-  # The values are tested as they are parsed, if any step declared a test.
-  let testing = state.context.value_tests.any
-  var visitor: LoadVisitor
-  if testing:
-    var existing: bool
-    state.context.untracked:
-      existing = state.context.lookupPath(key) != InvalidNodeId
-    visitor = init_load_visitor(state.context.value_tests, key, existing)
-  var content: tuple[arena: Arena, root: NodeId]
+proc load_file(state: State, path: string, visitor: var LoadVisitor,
+               testing: bool): tuple[arena: Arena, root: NodeId] =
+  ## A content file, parsed into an arena of its own.
   try:
-    content =
-      if testing: loadContent(absolute_path, state.read_source(absolute_path), visitor)
-      else: loadContent(absolute_path, state.read_source(absolute_path))
+    result =
+      if testing: loadContent(path, state.read_source(path), visitor)
+      else: loadContent(path, state.read_source(path))
   except IOError:
-    fatal "Error reading file ", absolute_path
+    fatal "Error reading file ", path
     raise
   except OSError:
-    fatal "Error opening file ", absolute_path
+    fatal "Error opening file ", path
     raise
   except YamlParserError:
-    fatal "Error parsing file ", absolute_path
+    fatal "Error parsing file ", path
     raise
   except YamlConstructionError:
-    fatal "Error constructing node tree ", absolute_path
+    fatal "Error constructing node tree ", path
     raise
-  except CatchableError:
-    fatal "Unknown exception!"
+  except JsonParsingError as e:
+    fatal "Error parsing file ", path, ": ", e.msg
+    e.msg = "Could not parse " & path & ": " & e.msg
     raise
-  # One consumer per file: its write set is what a change to this file
-  # invalidates. Loading merges into any subtree already bound at the
-  # path, so on a reload only the nodes that actually changed in the
-  # file register as written — one edited post implicates one post's
-  # readers, not the whole file's.
-  discard state.context.track("@load " & absolute_path)
-  let origin = state.context.arena.registerOrigin(sfYaml, absolute_path)
-  state.context.arena.pushOrigin(origin)
-  try:
-    state.context.mergePath(key, content.arena, content.root)
-  except CatchableError:
-    # Such as a key inside one that holds a scalar.
-    fatal "Unknown exception!"
+  except CatchableError as e:
+    fatal "Error loading file ", path, ": ", e.msg
+    e.msg = "Could not load " & path & ": " & e.msg
     raise
-  finally:
-    state.context.arena.popOrigin()
-    state.context.untrack()
-  # Only now that the file is merged are its values where the steps that
-  # declared a test find them.
-  if testing:
-    state.context.untracked:
-      visitor.record(content.arena, content.root, state.context.arena,
-                     state.context.root)
 
-proc can_load_changes_only(state: State): bool =
-  ## Whether the context holds the content as `@yaml` and `@markdown` left it,
-  ## so that only what changed since has to be loaded.
-  if state.render_filter.all or not state.has_previous_build or
-     state.content_stamp.isNone or state.command_ran:
-    return false
-  if state.config.workflows.foldl(a + b.steps.countIt(it.module in ["@yaml", "yaml"]), 0) != 1:
-    return false
-  var
-    loaders = 0
-    scripts = false
-    pages = false
-  for workflow in state.config.built_workflows:
-    # Routes are worked out when a workflow starts, before any step of it.
-    if workflow.works_on_pages: pages = true
-    for step in workflow.steps:
-      case step.stepKind
-      of "script":
-        # What scripts change is compared when the last one is done. Before the
-        # content is loaded or after a page has used it is another matter.
-        if loaders == 0 or pages: return false
-        scripts = true
-      of "module":
-        if step.module in ["@yaml", "yaml"]: inc loaders
-        # A script before this one has to find the Markdown, not the HTML.
-        if step.module in ["@markdown", "markdown"] and scripts: return false
-      else: discard
-  loaders == 1
+proc content_id*(path: string): string =
+  ## The id of a content file as a source: its absolute path, normalized, so
+  ## that `content/../content/a.json`, a doubled separator or `/` against `\`
+  ## on Windows name the file it was loaded as.
+  path.normalizedPath
 
-proc set_script_keys_aside(state: State, keys: seq[seq[string]]): HashSet[int] =
-  ## Give the scripts of this build the content as it is in the files, at the
-  ## keys where those of the last build changed it. Returns the files that takes.
-  let written = state.context.script_keys
-  state.context.script_keys = @[]
-  state.context.sets_aside = true
-  for key in written:
-    var from_files = false
-    for i, other in keys:
-      if other[0] == key:
-        result.incl(i)
-        from_files = true
-    if from_files: state.context.set_aside(@[key], state.context.arena.newObj())
-    elif state.context.lookupPath([key]) != InvalidNodeId:
-      state.context.hidden.incl(key)
-
-proc select_changes(state: State, files: seq[string], keys: seq[seq[string]],
-                    changed_keys: seq[seq[string]]): HashSet[int] =
-  ## Which of these content files to load: those that changed or are new, and
-  ## those that share a key with one that did. `a.yaml` replaces everything at
-  ## `a`, also what `a/b.yaml` had put there.
-  let content_dir = state.config.directories.content
-  var
-    changed = initHashSet[string]()
-    pending = changed_keys
-  for path in state.changed_content: changed.incl(path.normalizedPath)
-  for i, file in files:
-    let path = content_dir / file
-    if path.normalizedPath in changed: discard
-    elif not state.context.known_consumer("@load " & path) or
-         state.context.lookupPath(keys[i]) == InvalidNodeId: discard
-    elif path.getLastModificationTime >= state.content_stamp.get:
-      # Whoever listed the changes has missed it.
-      state.changed_content.add(path)
-    else: continue
-    result.incl(i)
-    pending.add(keys[i])
-  while pending.len > 0:
-    let key = pending.pop
-    for i, other in keys:
-      if i notin result and other.overlaps(key):
-        result.incl(i)
-        pending.add(other)
-        # What it puts back is new to the pages that read it.
-        state.changed_content.add(content_dir / files[i])
-
-proc run*(step: Step, state: State) =
-  let
-    content_dir = state.config.directories.content
-    glob = step.glob(content_dir / "**/*.{yml,yaml}")
-    context_path_prefix = step.context_path_prefix("")
-
-  # The stack is local to this run, so a configured prefix lives exactly
-  # as long as the run — a second build in the same process (dev server
-  # rebuilds) starts from a fresh stack instead of stacking the prefix
-  # twice.
-  var stack = newKeyStack()
-  stack.add_dotted_path(context_path_prefix)
-
-  var
-    files: seq[string]
-    keys: seq[seq[string]]
-  for native in walk_dir_rec(content_dir, relative = true):
-    let file = native.portable
-    if file.matches(glob): files.add(file)
-  # Loaded in the order of their paths, written with / and compared byte by
-  # byte, not in the order the filesystem lists them, so that every platform
-  # builds the same context. The order decides the order of a directory's
-  # entries in the context, and which file's values are merged last where
-  # two share a key: `a.yaml` comes before `a/b.yaml`, whose values win.
-  files.sort(system.cmp[string])
-  for file in files:
-    stack.mark()
-    stack.add_file_path(file)
-    keys.add(stack.atoms)
-    stack.clear()
-
-  state.loads_changes_only = state.can_load_changes_only
-  var selected, for_scripts: HashSet[int]
-  if state.loads_changes_only:
-    var changed_keys: seq[seq[string]]
-    for path in state.changed_content:
-      if path.isRelativeTo(content_dir):
-        stack.mark()
-        stack.add_file_path(path.relative_to(content_dir))
-        changed_keys.add(stack.atoms)
-        stack.clear()
-    state.context.untracked:
-      selected = state.select_changes(files, keys, changed_keys)
-    for_scripts = state.set_script_keys_aside(keys)
-    # A file is compared with what it was when its Markdown is converted, not
-    # before. The outermost key of those that overlap is the one to set aside.
-    for i in toSeq(selected).sortedByIt(keys[it].len):
-      state.context.untracked:
-        if state.context.lookupPath(keys[i]) != InvalidNodeId:
-          state.context.set_aside(keys[i], state.context.arena.newObj())
-  else:
-    state.context.script_keys = @[]
-
-  for i, file in files:
-    if not state.loads_changes_only or i in selected or i in for_scripts:
-      notice "Parsing: ", file
-      state.parse(stack, content_dir / file, file)
-      # These went to nodes that no page has read yet. `settle_context` finds
-      # what is different about them.
-      if state.loads_changes_only and state.context.is_aside(keys[i]):
-        state.context.arena.clearTracking(
-          state.context.consumer("@load " & content_dir / file))
-
-proc loaded_key*(state: State, absolute_path: string): seq[string] =
-  ## The key a content file is loaded at, resolved the way run() loads it,
-  ## including any configured context_path_prefix. Empty for a path outside
-  ## the content directory.
-  let content_dir = state.config.directories.content
-  if content_dir == "" or not absolute_path.isRelativeTo(content_dir):
-    return
-
-  var prefix = ""
-  for workflow in state.config.workflows:
-    for step in workflow.steps:
-      if step.module in ["@yaml", "yaml"]:
-        prefix = step.context_path_prefix("")
-
+proc key_of(prefix, file: string): seq[string] =
+  ## The key a content file, relative to `content`, is loaded at under this
+  ## prefix.
   var stack = newKeyStack()
   stack.add_dotted_path(prefix)
-  stack.add_file_path(absolute_path.relative_to(content_dir))
+  stack.add_file_path(file)
   stack.atoms
+
+proc key_of(step: Step, file: string): seq[string] =
+  ## The key a loader step loads a content file at, relative to `content`.
+  key_of(step.context_path_prefix(""), file)
+
+proc content_files(content_dir: string): seq[string] =
+  ## Every file under `content`, relative and written with /.
+  for native in walk_dir_rec(content_dir, relative = true):
+    result.add(native.portable)
+
+proc file_source(state: State, path, file: string, key: seq[string],
+                 changed: HashSet[string]): ContentSource =
+  ## A content file as a source. Made in a proc of its own, so that each
+  ## closure has a path of its own.
+  ContentSource(
+    id: path, name: file, key: key,
+    changed: proc (): bool =
+      if path in changed: return true
+      if path.getLastModificationTime >= state.content_stamp.get:
+        # Whoever listed the changes has missed it.
+        state.changed_content.add(path)
+        return true
+      false,
+    load: proc (visitor: var LoadVisitor, testing: bool):
+               tuple[arena: Arena, root: NodeId] =
+      state.load_file(path, visitor, testing))
+
+var content_glob_matches*: int
+  ## How many content files the loader steps matched against their globs, for
+  ## the test that a build does so once per file and step, when it lists them.
+
+proc file_share(state: State, step: Step, workflow: string,
+                all_files: seq[string], changed: HashSet[string]): LoaderShare =
+  ## The files a file loader step loads, as sources, in the order of their
+  ## paths, written with / and compared byte by byte, not in the order the
+  ## filesystem lists them, so that every platform builds the same context. The
+  ## order decides the order of a directory's entries in the context, and which
+  ## file's values are merged last where two share a key: `a.yaml` comes before
+  ## `a/b.yaml`, whose values win.
+  result = LoaderShare(workflow: workflow, step: step)
+  let
+    glob = step.content_glob
+    content_dir = state.config.directories.content
+  var files: seq[string]
+  for file in all_files:
+    {.cast(gcsafe).}: inc content_glob_matches
+    if file.matches(glob): files.add(file)
+  files.sort(system.cmp[string])
+  for file in files:
+    result.sources.add(state.file_source(content_id(content_dir / file), file,
+                                         step.key_of(file), changed))
+
+proc loaded_keys_of*(state: State, id: string): seq[seq[string]] =
+  ## The keys the content source with this id, a file's absolute path, was
+  ## bound at, as recorded when it was bound. Empty for one that is not loaded.
+  state.context.loaded_at.getOrDefault(content_id(id))
+
+proc loaded_key*(state: State, id: string): seq[string] =
+  ## The key of a content source whose value is the one that counts: the last
+  ## it was bound at, by the step that loads it last.
+  let keys = state.loaded_keys_of(id)
+  if keys.len > 0: keys[^1] else: @[]
+
+proc plan_loads(state: State) =
+  ## The sources of every loader step of this build, all of them files, and
+  ## which of them to load: see content_plan.nim.
+  state.load_planned = true
+  state.loads_changes_only = state.can_load_changes_only
+  var changed = initHashSet[string]()
+  for path in state.changed_content: changed.incl(path.normalizedPath)
+  let all_files = content_files(state.config.directories.content)
+  for workflow in state.config.built_workflows:
+    for step in workflow.steps:
+      if step.stepKind == "module" and step.loads_content:
+        state.load_plan.add(state.file_share(step, workflow.name, all_files, changed))
+  # What the removed files were bound at, as recorded: no step lists them.
+  for id in state.choose_sources(state.load_plan, state.gone_keys):
+    state.changed_content.add(id)
+
+proc run*(step: Step, state: State) =
+  if not state.load_planned: state.plan_loads()
+  # This step's share of the plan. A workflow that the build does not run as
+  # such, as `acc run` runs one, loads all its files.
+  let workflow = state.current_workflow.name
+  for share in state.load_plan.mitems:
+    if not share.ran and share.workflow == workflow and share.step == step:
+      share.ran = true
+      state.load_share(share)
+      return
+  var share = state.file_share(step, workflow,
+    content_files(state.config.directories.content), initHashSet[string]())
+  for i in 0 ..< share.sources.len: share.load.incl(i)
+  state.load_share(share)
 
 proc loaded_content*(state: State): seq[string] =
   ## The content files bound in the context, as absolute paths: every file
   ## a build loaded that has not been unloaded since.
-  for label in state.context.consumer_names:
-    if label.startsWith("@load "):
-      let key = state.loaded_key(label[6 .. ^1])
-      if key.len > 0 and state.context.lookupPath(key) != InvalidNodeId:
-        result.add(label[6 .. ^1])
+  for id, keys in state.context.loaded_at:
+    if keys.anyIt(state.context.lookupPath(it) != InvalidNodeId):
+      result.add(id)
 
-proc unload*(state: State, absolute_path: string) =
-  ## A content file was removed: remove its key, under its own loader
+proc unload*(state: State, removed: string) =
+  ## A content file was removed: remove its keys, under its own loader
   ## consumer, so everything that read it or listed its siblings
   ## invalidates exactly like a change would, and a collection paged over
   ## no longer has an entry for it.
-  let key = state.loaded_key(absolute_path)
-  if key.len == 0 or state.context.lookupPath(key) == InvalidNodeId:
-    return
+  let absolute_path = content_id(removed)
+  let recorded = state.loaded_keys_of(absolute_path)
+  state.gone_keys.add(recorded)
+  state.context.loaded_at.del(absolute_path)
+  let keys = recorded.filterIt(state.context.lookupPath(it) != InvalidNodeId)
+  if keys.len == 0: return
 
   notice "Unloading removed content: ",
     absolute_path.relative_to(state.config.directories.content)
   discard state.context.track("@load " & absolute_path)
   try:
-    state.context.unbindPath(key)
+    for key in keys: state.context.unbindPath(key)
   finally:
     state.context.untrack()
 
@@ -542,15 +453,16 @@ proc load_apart*(state: State, files: openArray[string]): ContextStore =
   result = newContextStore()
   for (_, path) in ordered:
     {.cast(gcsafe).}: inc loads_apart
-    let key = state.loaded_key(path)
-    if key.len == 0: continue
+    let keys = state.loaded_keys_of(path)
+    if keys.len == 0: continue
     var content: tuple[arena: Arena, root: NodeId]
     try: content = loadContent(path, readFile(path))
     except CatchableError as e:
       raise (ref LoadApartError)(msg: e.msg, file: path)
     discard result.track("@load " & path)
     result.arena.pushOrigin(result.arena.registerOrigin(sfYaml, path))
-    try: result.mergePath(key, content.arena, content.root)
+    try:
+      for key in keys: result.mergePath(key, content.arena, content.root)
     finally:
       result.arena.popOrigin()
       result.untrack()
