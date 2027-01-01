@@ -8,7 +8,7 @@
 # with a `when isMainModule` suite, less the few in `excluded` below. Each is
 # compiled without -d:release, as the tests ask, and run with the flags of
 # CLAUDE.md and the options given here. Then test/imports.sh, with the same
-# options, and test/smoke_site.sh when ACC names a binary.
+# options, and test/smoke_site.sh and test/json_log.sh when ACC names a binary.
 #
 # Up to JOBS files are compiled and run at once, each nim with one C compiler
 # thread (--parallelBuild:1), since most of a compile is nim's own single
@@ -194,8 +194,11 @@ if [ -n "${ACC:-}" ]; then
   use_tmp smoke_site
   test/smoke_site.sh "$ACC" > "$work/log/smoke_site" 2>&1
   report test/smoke_site.sh $? "$work/log/smoke_site"
+  use_tmp json_log
+  test/json_log.sh "$ACC" > "$work/log/json_log" 2>&1
+  report test/json_log.sh $? "$work/log/json_log"
 else
-  echo "skipped test/smoke_site.sh: ACC names no binary"
+  echo "skipped test/smoke_site.sh and test/json_log.sh: ACC names no binary"
 fi
 
 echo
