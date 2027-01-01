@@ -71,6 +71,7 @@ nim c -r -p:src --threads:on --mm:orc test/commands.nim
 nim c -r -p:src --threads:on --mm:orc test/dev_forwards.nim
 nim c -r -p:src --threads:on --mm:orc test/markdown_values.nim
 nim c -r -p:src --threads:on --mm:orc test/content_overlaps.nim
+nim c -r -p:src --threads:on --mm:orc test/loader_steps.nim
 nim c -r -p:src --threads:on --mm:orc test/library_host.nim
 
 # Run template engine tests (from the pitchfork/ directory)

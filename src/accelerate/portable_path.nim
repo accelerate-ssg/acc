@@ -25,7 +25,12 @@ proc glob*(pattern: string): Glob =
   ## matches `\` paths and ignores case.
   glob_lib.glob(pattern.normalized, isDos = false, ignoreCase = false)
 
+var glob_matches*: int
+  ## How many paths were matched against a glob, anywhere, for the tests that
+  ## count the work a build does.
+
 proc matches*(path: string, pattern: Glob): bool =
+  {.cast(gcsafe).}: inc glob_matches
   glob_lib.matches(path.normalized, pattern)
 
 proc is_hidden(name: string): bool =

@@ -25,3 +25,16 @@ proc context_path_prefix*(step: Step, default: string = ""): string =
   result = default
   if step.extraConfig != nil and step.extraConfig.hasKey("context_path_prefix"):
     result = step.extraConfig["context_path_prefix"].getStr
+
+proc loads_content*(step: Step): bool =
+  ## Whether the step loads content files, with the loader in yaml_loader.nim.
+  step.module.strip.strip(trailing = false, chars = {'@'}) == "yaml"
+
+var content_globs_compiled*: int
+  ## How many times `content_glob` compiled a glob, for the test that a build
+  ## does so once per loader step and not once per file.
+
+proc content_glob*(step: Step): Glob =
+  ## The content files a loader step loads, relative to `content`.
+  {.cast(gcsafe).}: inc content_globs_compiled
+  step.glob("**/*.{yml,yaml}")

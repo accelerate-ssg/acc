@@ -12,9 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Behaviour change: a `@yaml` step without `glob` loads every `.yml` and
   `.yaml` file under `content`. Its default was matched against the wrong
   kind of path, so such a step loaded nothing, silently.
+- A build that continues from an earlier one loads only the content that
+  changed also when more than one step loads content: the files of all of
+  them are chosen together before the first one loads. It used to load
+  everything. A script or command between two such steps, or such a step
+  after one that renders pages, still loads everything.
+  The cache records the keys each content file was bound at, so its format
+  changes and the first build after updating loads everything.
 
 ### Fixed
 
+- With more than one step that loads content, each file is loaded, unloaded
+  when removed, and compared for `acc dev`'s overlap warnings at the key its
+  own step gives it. The last step's `context_path_prefix` was used for every
+  file, so a removed file of another step stayed in the context.
 - An unknown `--log` value stops `acc` with exit code 1 and a message naming
   the accepted ones. It used to be taken for `all`.
 - `acc run` with a workflow the config does not define exits with code 1 and

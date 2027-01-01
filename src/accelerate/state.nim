@@ -23,6 +23,16 @@ type
     pages*: HashSet[string]
       ## Otherwise: output paths to render.
 
+  LoaderShare* = object
+    ## What one step that loads content loads in a build: its files, relative
+    ## to `content` and sorted, the key of each, and which of them to load.
+    workflow*: string
+    step*: Step
+    files*: seq[string]
+    keys*: seq[seq[string]]
+    load*: HashSet[int]
+    ran*: bool
+
   Unfinished* = object
     ## What a failed build has left for the next one to do.
     everything*: bool
@@ -76,6 +86,12 @@ type
     ## build that loaded it left it, with its Markdown converted.
     loads_changes_only*: bool
     loaded_keys*: seq[seq[string]]
+    ## The loader steps of this build, planned together when the first of
+    ## them runs. Empty until then.
+    load_plan*: seq[LoaderShare]
+    ## The keys the content files removed before this build were bound at.
+    gone_keys*: seq[seq[string]]
+    load_planned*: bool
     ## For `content_overlaps(parse_unseen = true)` only, which `acc dev` asks
     ## and no build: the content files it parsed again whose records are still
     ## cleared, and the overlaps found among them then. They have not been
