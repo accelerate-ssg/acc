@@ -121,6 +121,8 @@ one workflow by name:
 acc run load
 ```
 
+A name the file does not define stops it with exit code 1.
+
 ### Load in one workflow, render in a later one
 
 When a workflow with steps starts, acc first works out every page that

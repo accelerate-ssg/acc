@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An unknown `--log` value stops `acc` with exit code 1 and a message naming
   the accepted ones. It used to be taken for `all`.
+- `acc run` with a workflow the config does not define exits with code 1 and
+  says so on stderr, also under `--log silent`. It used to exit 0.
 
 ## [0.5.0] - 2026-12-31
 
