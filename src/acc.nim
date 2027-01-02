@@ -111,7 +111,7 @@ proc start_log(command: Command) =
   ## The terminal in colour, or JSON lines on stdout and nothing else there.
   if command.log_format == "json":
     var fields = @{
-      "command": %(if command.action == ActionRun: "run" else: "build"),
+      "action": %(if command.action == ActionRun: "run" else: "build"),
       "version": %application_version,
       "root": %command.root}
     if command.action == ActionRun: fields.add ("run_workflow", %command.workflow)

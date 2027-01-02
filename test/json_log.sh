@@ -83,7 +83,7 @@ set +e; "$acc" build --log-format json "$dir" > "$work/ok.out" 2> "$work/ok.err"
 [ "$code" = 0 ] || problem "ok: exit code $code"
 check_lines "$work/ok.out" ok 0 ok
 balanced "$work/ok.out" ok
-[ "$(head -1 "$work/ok.out" | jq -r .command)" = build ] || problem "ok: start has no command"
+[ "$(head -1 "$work/ok.out" | jq -r .action)" = build ] || problem "ok: start has no action"
 [ "$(count "$work/ok.out" step_start)" -gt 0 ] || problem "ok: no step_start"
 
 # `acc run` says which workflow.

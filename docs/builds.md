@@ -396,7 +396,7 @@ to stderr instead, as do the messages of a failed build.
 A short build gives lines like these (shortened):
 
 ```json
-{"time":"2027-01-01T10:46:43.597Z","level":"notice","thread":2327,"workflow":[],"event":"start","command":"build","version":"0.5.0","root":"/srv/site","strategy":"full","pid":21730}
+{"time":"2027-01-01T10:46:43.597Z","level":"notice","thread":2327,"workflow":[],"event":"start","action":"build","version":"0.5.0","root":"/srv/site","strategy":"full","pid":21730}
 {"time":"2027-01-01T10:46:43.599Z","level":"notice","thread":2327,"workflow":[],"event":"build_start","action":"build","requested":"full","changed":0,"removed":0}
 {"time":"2027-01-01T10:46:43.601Z","level":"notice","thread":2327,"workflow":["build"],"message":"Workflow: build","name":"build","event":"workflow_start","depth":0}
 {"time":"2027-01-01T10:46:43.601Z","level":"notice","thread":2327,"workflow":["build","load"],"message":"Workflow: load","name":"load","event":"workflow_start","depth":1}
@@ -428,7 +428,7 @@ keys above.
 **The first and the last line are the command's own.** They are written
 whatever `--log` says, so `--log silent` leaves exactly these two:
 
-- `start`: `command` (`build` or `run`), `version`, `root`, `strategy` for
+- `start`: `action` (`build` or `run`, as in `build_start`), `version`, `root`, `strategy` for
   `build` or `run_workflow` for `run`, and `pid`.
 - `end`: `status`, `exit_code`, `duration_ms`, and `error` when there is one.
   `status` is `ok`; `failed` for a build that failed or a command that stopped
