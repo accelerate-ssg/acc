@@ -10,7 +10,7 @@ var engines = initTable[string, TemplateEnginePlugin]()
 
 proc registerEngine*(name: string, plugin: TemplateEnginePlugin) =
   engines[name] = plugin
-  notice "Registered template engine: ", name
+  notice "Registered template engine: ", engine = name
 
 proc getEngine*(name: string): TemplateEnginePlugin =
   ## Look up an engine by module name (e.g. "mustache", "liquid").

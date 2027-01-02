@@ -51,6 +51,7 @@ proc run*(step: Step, state: State) =
     if output.matches(page_glob): pages.incl output
   if pages.len == 0:
     info "No rendered pages to post-process"
+    notice {event: "step_result", module: "postprocess", pages: 0, changed: 0}
     return
 
   let options =
@@ -97,16 +98,18 @@ proc run*(step: Step, state: State) =
         state.add_page(output, processed)
         inc changed
     except CatchableError as e:
-      error "Failed post-processing ", output, ": ", e.msg
+      error "Failed post-processing ", page = output, ": ", error = e.msg
       if e of ScriptError and (ref ScriptError)(e).stacktrace != "":
-        error (ref ScriptError)(e).stacktrace
+        error (ref ScriptError)(e).stacktrace, {page: output}
       failed.add output
       state.failures.add BuildFailure(step: step.stepLabel, page: output, message: e.msg)
 
   for i, path in paths:
-    info path.extractFilename, ": ", $pages.len, " page(s) in ",
-      $spent[i].inMilliseconds, "ms"
-  notice "Post-processed ", $pages.len, " page(s), changed ", $changed
+    info script = path.extractFilename, ": ", pages = pages.len, " page(s) in ",
+      duration_ms = spent[i].inMilliseconds.int, "ms"
+  notice "Post-processed ", pages = pages.len, " page(s), changed ",
+    changed = changed, {event: "step_result", module: "postprocess",
+                        failed: failed.len}
 
   if failed.len > 0:
     raise newException(ValueError, $failed.len &

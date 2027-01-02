@@ -1,4 +1,5 @@
 import os, json, sequtils, sets, strutils, tables, times, options
+import std/monotimes
 import ../portable_path
 
 import ../logger
@@ -21,10 +22,12 @@ proc setWorkflowEnv(state: State, workflow: Workflow) =
     if parts.len == 2:
       state.set_env(parts[0].strip, parts[1].strip)
 
-proc runModuleStep(step: Step, state: State) =
+proc module_name(step: Step): string =
   let moduleName = step.module.strip
-  let name = if moduleName.startsWith("@"): moduleName[1..^1] else: moduleName
-  notice "Running module: ", name
+  if moduleName.startsWith("@"): moduleName[1..^1] else: moduleName
+
+proc runModuleStep(step: Step, state: State) =
+  let name = step.module_name
 
   # When the content was loaded in this same workflow.
   if step.works_on_pages: state.settle_context()
@@ -49,21 +52,21 @@ proc runModuleStep(step: Step, state: State) =
   else:
     raise newException(ValueError, "Unknown module: " & step.module)
 
-proc runCommandStep(step: Step, state: State) =
+proc runCommandStep(step: Step, state: State): string =
+  ## The message of a failure that `on_failure: continue` lets pass, or "".
   let command = step.command
-  notice "Running command: ", command
 
   let exitCode = run_command(command, state.commands)
   if exitCode != 0:
     let msg = "Command failed with exit code " & $exitCode & ": " & command
     if step.onFailure.isSome and step.onFailure.get == "continue":
-      warn msg
+      warn msg, {exit_code: exitCode, command: command, error: msg}
+      return msg
     else:
       raise newException(OSError, msg)
 
 proc runScriptStep(step: Step, state: State) =
   let scriptPath = step.script
-  notice "Running script: ", scriptPath
 
   let resolvedPath = if scriptPath.isAbsolute: scriptPath
                      else: state.resolve(state.config.directories.scripts / scriptPath)
@@ -83,12 +86,12 @@ proc runScriptStep(step: Step, state: State) =
                                     new_state_host(state.context, writable = true,
                                                    script = scriptPath),
                                     state.commands)
-      debug "Script result: ", $value
+      debug "Script result: ", result = $value
       # Otherwise `settle_context` finds these, when all scripts are done.
       if not state.context.sets_aside and not state.render_filter.all:
         state.add_written_by("@step " & step.stepLabel)
     except ScriptError as e:
-      error e.stacktrace
+      error e.stacktrace, {error: e.msg, script: scriptPath}
       raise
   else:
     raise newException(ValueError,
@@ -123,10 +126,54 @@ proc reads_output(step: Step, state: State): bool =
     let dir = state.resolve(dir)
     if dir.isRelativeTo(destination) or destination.isRelativeTo(dir): return true
 
-proc runStep*(step: Step, state: State) =
-  if step.comment != "":
-    info step.comment
+proc perform_step(step: Step, state: State): string
 
+proc milliseconds_since(start: MonoTime): int =
+  ## Wall time, which a step that waits on a command spends too.
+  (getMonoTime() - start).inMilliseconds.int
+
+proc runStep*(step: Step, state: State) =
+  ## `perform_step`, with what it logs marked as part of the step, between a
+  ## `step_start` and a `step_end` entry.
+  let
+    outer = enter_step(stepLabel(step))
+    kind = step.stepKind
+    start = getMonoTime()
+  var
+    status = "failed"
+    message = ""
+  try:
+    if step.comment != "":
+      info step.comment, {comment: step.comment}
+    case kind
+    of "module":
+      notice "Running module: ", module = step.module_name,
+        {event: "step_start", kind: kind}
+    of "command":
+      notice "Running command: ", command = step.command,
+        {event: "step_start", kind: kind}
+    of "script":
+      notice "Running script: ", script = step.script,
+        {event: "step_start", kind: kind}
+    else:
+      notice {event: "step_start", kind: kind}
+    try:
+      message = perform_step(step, state)
+      status = if message == "": "ok" else: "continued"
+    except CatchableError as e:
+      message = e.msg
+      raise
+  finally:
+    let ms = milliseconds_since(start)
+    if message == "":
+      notice {event: "step_end", status: status, duration_ms: ms}
+    else:
+      notice {event: "step_end", status: status, duration_ms: ms,
+              error: message}
+    leave_step(outer)
+
+proc perform_step(step: Step, state: State): string =
+  ## The message of a failure that `on_failure: continue` let pass, or "".
   state.current_step = step
 
   # Outside of the step's own error handling: a page that cannot be written
@@ -134,7 +181,7 @@ proc runStep*(step: Step, state: State) =
   if state.pages.len > 0 and step.reads_output(state): state.write_pages()
 
   let
-    startTime = cpuTime()
+    start = getMonoTime()
     failures_before = state.failures.len
 
   # Attribute the step's context accesses to a step-level consumer.
@@ -147,19 +194,20 @@ proc runStep*(step: Step, state: State) =
     of "module":
       runModuleStep(step, state)
     of "command":
-      runCommandStep(step, state)
+      result = runCommandStep(step, state)
     of "script":
       runScriptStep(step, state)
     else:
-      error "Unknown step kind: ", kind
+      error "Unknown step kind: ", kind = kind
   except CatchableError as e:
     # on_failure: continue turns a failed step into a warning, for any
     # step kind — engines already contain failures to single pages and
     # re-raise a summary, so this decides whether that summary stops the
     # workflow.
     if step.onFailure.isSome and step.onFailure.get == "continue":
-      warn "Step failed, continuing: ", stepLabel(step), ": ", e.msg
+      warn "Step failed, continuing: ", stepLabel(step), ": ", error = e.msg
       state.failures.setLen(failures_before)
+      result = e.msg
     else:
       # Nothing is there when it was not single pages that failed.
       if state.failures.len == failures_before:
@@ -172,8 +220,8 @@ proc runStep*(step: Step, state: State) =
     if step.stepKind in ["command", "script"]: state.recheck_sources()
     if step.stepKind == "command": state.command_ran = true
 
-  let elapsed = cpuTime() - startTime
-  debug "Step completed in ", $(elapsed * 1000).int, "ms"
+  # Without the pages written before it, which its `step_end` counts.
+  debug "Step completed in ", duration_ms = milliseconds_since(start), "ms"
 
 proc pages_are_unaffected(state: State, page_globs: seq[Glob]): bool =
   ## Whether the workflow with these templates would route the same pages as in
@@ -194,16 +242,40 @@ proc pages_are_unaffected(state: State, page_globs: seq[Glob]): bool =
   state.context.previous_outputs.anyIt(
     (let source = it.source; page_globs.anyIt(source.matches(it))))
 
+proc perform_workflow(state: State, workflow: Workflow, depth: int): string
+
 proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
+  ## `perform_workflow`, with what it logs marked as part of the workflow,
+  ## between a `workflow_start` and a `workflow_end` entry.
+  enter_workflow(workflow.name)
+  let start = getMonoTime()
+  var
+    status = "failed"
+    reason = ""
+  try:
+    notice "  ".repeat(depth), "Workflow: ", name = workflow.name,
+      {event: "workflow_start", depth: depth}
+    reason = perform_workflow(state, workflow, depth)
+    status = if reason == "": "ok" else: "skipped"
+  finally:
+    let ms = milliseconds_since(start)
+    if reason == "":
+      notice {event: "workflow_end", status: status, duration_ms: ms}
+    else:
+      notice {event: "workflow_end", status: status, duration_ms: ms,
+              reason: reason}
+    leave_workflow()
+
+proc perform_workflow(state: State, workflow: Workflow, depth: int): string =
+  ## Why the workflow was skipped, or "" when it ran.
   let indent = "  ".repeat(depth)
-  notice indent, "Workflow: ", workflow.name
 
   # Evaluate condition
   if state.pages.len > 0 and workflow.`if`.tests_files(state.env):
     state.write_pages()
   if not evaluateCondition(workflow.`if`, state.env, state.working_directory):
-    info indent, "Condition not met, skipping: ", workflow.`if`
-    return
+    info indent, "Condition not met, skipping: ", condition = workflow.`if`
+    return "condition not met"
 
   # Set environment variables
   state.setWorkflowEnv(workflow)
@@ -233,6 +305,7 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
     # of what they read when they last ran.
     if page_globs.len > 0 and state.pages_are_unaffected(page_globs):
       info indent, "No page of this workflow is affected"
+      result = "no page affected"
       state.render_state = @[]
       for entry in state.context.previous_outputs:
         if page_globs.anyIt(entry.source.matches(it)): state.routed_outputs.add(entry)
@@ -262,7 +335,8 @@ proc runWorkflow*(state: State, workflow: Workflow, depth: int = 0) =
       runStep(step, state)
 
   else:
-    warn indent, "Workflow '", workflow.name, "' has no steps or sub-workflows"
+    warn indent, "Workflow '", name = workflow.name,
+      "' has no steps or sub-workflows"
 
 proc runAllWorkflows*(state: State) =
   for workflow in state.config.workflows:

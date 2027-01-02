@@ -43,7 +43,9 @@ proc run(step: Step, state: State) =
     src_dir = state.config.directories.src
     partials = load_partials(step, state)
 
-  var failed: seq[string] = @[]
+  var
+    failed: seq[string] = @[]
+    rendered = 0
 
   # Compile each template once, however many pages it expands to.
   var compiled = initTable[string, CompiledTemplate]()
@@ -69,15 +71,18 @@ proc run(step: Step, state: State) =
         state.add_page(render_item.output_path,
           compiled[render_item.source_path].render(
             state.context.arena, state.context.root, overlays, partials))
+        inc rendered
       except CatchableError as e:
-        error "Failed rendering ", render_item.source_path, " -> ",
-          render_item.output_path, ": ", e.msg
+        error "Failed rendering ", `template` = render_item.source_path, " -> ",
+          page = render_item.output_path, ": ", error = e.msg
         failed.add(render_item.output_path)
         state.failures.add(BuildFailure(step: step.stepLabel,
           page: render_item.output_path, message: e.msg))
       finally:
         state.context.untrack()
 
+  notice {event: "step_result", module: "mustache", pages: rendered,
+          failed: failed.len}
   if failed.len > 0:
     raise newException(ValueError, $failed.len & " page(s) failed to render: " &
       failed.join(", "))

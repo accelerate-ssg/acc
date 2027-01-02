@@ -11,14 +11,14 @@ proc clean*( config: Config ) =
 
   if work_dir != "":
     work_dir.removeDir
-    notice "Removed work directory: ", work_dir
+    notice "Removed work directory: ", directory = work_dir
 
   if build_dir != "":
     build_dir.removeDir
-    notice "Removed build directory: ", build_dir
+    notice "Removed build directory: ", directory = build_dir
 
   if dest_dir != "":
     dest_dir.removeDir
-    notice "Removed destination directory: ", dest_dir
+    notice "Removed destination directory: ", directory = dest_dir
 
   config.remove_build_id

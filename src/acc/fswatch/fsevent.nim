@@ -1,4 +1,5 @@
 import os, strutils, sequtils
+import ../../accelerate/logger
 
 import glob
 
@@ -136,14 +137,14 @@ proc setupWatches(ctx: WatcherContext): bool =
   for watch in ctx.config.watches:
     let cfStr = CFStringCreateWithCString(nil, watch.path.cstring, kCFStringEncodingUTF8)
     if cfStr.isNil:
-      echo "[fswatch] Failed to create CFString for path: ", watch.path
+      warn "[fswatch]", "Failed to create CFString for path: ", path = watch.path
       return false
     paths.add(cfStr)
     pathPtrs.add(cast[pointer](cfStr))
 
   let pathsToWatch = CFArrayCreate(nil, addr pathPtrs[0], csize_t(paths.len), nil)
   if pathsToWatch.isNil:
-    echo "[fswatch] Failed to create CFArray"
+    warn "[fswatch]", "Failed to create CFArray"
     return false
 
   var context: FSEventStreamContext
@@ -168,18 +169,18 @@ proc setupWatches(ctx: WatcherContext): bool =
   )
 
   if ctx.streamRef.isNil:
-    echo "[fswatch] Failed to create FSEvent stream"
+    warn "[fswatch]", "Failed to create FSEvent stream"
     return false
 
   let runLoop = CFRunLoopGetCurrent()
   if runLoop.isNil:
-    echo "[fswatch] Failed to get current run loop"
+    warn "[fswatch]", "Failed to get current run loop"
     return false
 
   FSEventStreamScheduleWithRunLoop(ctx.streamRef, runLoop, kCFRunLoopDefaultMode)
 
   if not FSEventStreamStart(ctx.streamRef):
-    echo "[fswatch] Failed to start FSEvent stream"
+    warn "[fswatch]", "Failed to start FSEvent stream"
     return false
 
   return true

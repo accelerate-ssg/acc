@@ -12,7 +12,7 @@ nimble -d:debug -p:src --threads:on --mm:orc run acc dev ../test_site
 nimble build -d:release -p:src --threads:on --mm:orc
 
 # Run every test below, test/imports.sh and, with ACC set to a built binary,
-# test/smoke_site.sh. Finds the files itself; options go to every nim call.
+# test/smoke_site.sh and test/json_log.sh. Finds the files itself; options go to every nim call.
 # Prints a line per file and the output of each failure; exits 1 on any.
 # Runs one file per core at a time, each with a TMPDIR of its own; JOBS=1
 # runs them one after another
@@ -34,9 +34,14 @@ nim c -r -p:src --threads:on --mm:orc src/accelerate/output_name.nim
 nim c -r -p:src --threads:on --mm:orc src/accelerate/workflow_condition.nim
 nim c -r -p:src --threads:on --mm:orc src/accelerate/script/engine.nim
 nim c -r -p:src --threads:on --mm:orc src/accelerate/action/internal_functions/plain_headings.nim
+nim c -r -p:src --threads:on --mm:orc src/acc/json_log.nim
 
 # End-to-end: build test/smoke_site with a built binary and check its output
 test/smoke_site.sh ./acc
+
+# The JSON log of a built binary: parses, start and end, a failed, a silent and
+# a SIGTERM'd build, and the text format against test/json_log/text_output.txt
+test/json_log.sh ./acc
 
 # The accelerate library imports nothing of the command
 test/imports.sh
@@ -63,6 +68,7 @@ nim c -r -p:src --threads:on --mm:orc test/script_state.nim
 nim c -r -p:src --threads:on --mm:orc test/cached_content.nim
 nim c -r -p:src --threads:on --mm:orc test/direct_loaders.nim
 nim c -r -p:src --threads:on --mm:orc test/log_entries.nim
+nim c -r -p:src --threads:on --mm:orc test/log_events.nim
 nim c -r -p:src --threads:on --mm:orc test/two_sites.nim
 nim c -r -p:src --threads:on --mm:orc test/output_modes.nim
 nim c -r -p:src --threads:on --mm:orc test/build_ids.nim
@@ -91,7 +97,7 @@ same commit:
 | `docs/content.md` | `src/accelerate/action/internal_functions/yaml_loader.nim`, `key_stack.nim` |
 | `docs/routing.md` | `src/accelerate/types/render_state/`, `test/path_router_spec.nim` |
 | `docs/templates.md` | `src/accelerate/plugins/`, `src/accelerate/page_context.nim` |
-| `docs/builds.md` | `src/accelerate/action/build.nim`, `src/acc/dev_server.nim`, `src/accelerate/change_set.nim`, `src/accelerate/render_filter.nim`, `src/accelerate/output.nim`, `src/accelerate/build_id.nim` |
+| `docs/builds.md` | `src/accelerate/action/build.nim`, `src/acc/dev_server.nim`, `src/acc/json_log.nim`, `src/acc/cli.nim` (`--log-format`), `src/accelerate/change_set.nim`, `src/accelerate/render_filter.nim`, `src/accelerate/output.nim`, `src/accelerate/build_id.nim` |
 | `docs/library.md` | `src/accelerate.nim`, `src/accelerate/action/build.nim`, `src/accelerate/state.nim`, `src/accelerate/logger.nim`, `src/accelerate/run_command.nim` |
 
 Examples in the docs use generic data (`posts`, `products`, `brands`), never
@@ -396,6 +402,26 @@ Accelerate (Acc) is a static site generator implemented in Nim. It uses a workfl
 - A log call is a template that compares one global with a constant before it
   evaluates its arguments. Keep it that way, calls sit in hot paths
 - Entries are collected only for an output that writes a file, see `addOutput`
+- A call of keyed values only, `notice {event: "step_end", status: "ok"}`, is an
+  entry without text: only a log handler gets it. The build logs balanced
+  `build_`, `workflow_` and `step_` `start`/`end` events; `docs/library.md`
+  lists the events and the keys, which a new call should reuse
+- `log_call` refuses at compile time a key a JSON line has of its own
+  (`reserved_log_keys`: `time`, `level`, `thread`, `workflow`, `step`,
+  `message`, `label`, `origin`) and a key given twice in one call
+- `acc --log-format json` (`src/acc/json_log.nim`) is a log handler of the
+  command's: one line per entry, built whole and written with one `write` under
+  a lock, no queue and no thread for it. It moves stdout to a descriptor of its
+  own and points fd 1 at stderr, so nothing else lands between the lines. It
+  also opens the site without `owns_process`, so a command's output is read and
+  logged as for a library host, and `env:` reaches commands through their
+  environment rather than `putEnv`. The
+  command's `start` and `end` records go past the level. Every way out of
+  `build` and `run` goes through `leave` (`fail` does), so `end` is written
+  once; a crash reaching `main` writes it through `crashed`, and SIGINT/SIGTERM
+  through a thread that a signal handler wakes by a pipe, since the handler
+  itself must not take the lock. The end is lost only to a segfault, `abort`
+  or SIGKILL, and on Windows, which has no signal handling here, to any stop
 
 ### Dependencies
 

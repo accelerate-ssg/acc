@@ -656,11 +656,12 @@ proc loadCache*(path: string): Option[tuple[store: ContextStore, stamp: Time]] =
     let s = newFileStream(path, fmRead)
     defer: s.close()
     if s.readUint32() != ContextCacheMagic:
-      warn "Ignoring context cache with unknown format: ", path
+      warn "Ignoring context cache with unknown format: ", file = path
       return
     let version = s.readUint32()
     if version != ContextCacheVersion:
-      warn "Ignoring context cache from format version ", $version
+      warn "Ignoring context cache from format version ", version = version.int,
+        {file: path}
       return
     let stamp = fromUnix(s.readInt64())
     let root = NodeId(s.readUint32())
@@ -686,4 +687,4 @@ proc loadCache*(path: string): Option[tuple[store: ContextStore, stamp: Time]] =
       discard store.consumer(name)
     result = some((store, stamp))
   except CatchableError as e:
-    warn "Ignoring unreadable context cache: ", e.msg
+    warn "Ignoring unreadable context cache: ", error = e.msg, {file: path}

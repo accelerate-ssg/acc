@@ -179,11 +179,69 @@ host. Their output goes to the log, one entry per line, and not to the host's
 own output, and they have nothing to read. There is no timeout, so a command that
 hangs holds the build.
 
-**Logging.** Acc is silent until it is given a handler. A handler
+### Logging
+
+Acc is silent until it is given a handler. A handler
 gets a `LogEntry` with the level, label, message and time, and for a debug entry
-the place in the source. It is called at once on the thread that builds, so it
+the place in the source. It also has the id of the thread that logged
+(`thread`), the workflows it was logged in, outermost first (`workflow`), the
+step (`step`, empty outside of one), and the values the call gave by name
+(`values`, pairs of a key and a `JsonNode`, in the order of the call): a number
+stays a number, a string a string, and so do bools and lists of strings. The
+message has the same text as before. It is called at once on the thread that builds, so it
 should do no more than put the entry in a queue. It must not raise, which the
 compiler checks, and must not log through acc.
+
+Some entries have no text (`has_text` is false): the terminal never shows them,
+and only a handler gets them. Together with the others, they describe a build
+from its start to its end. An entry that marks a point in the build has an
+`event` value:
+
+| `event` | Level | Text | Values |
+|---|---|---|---|
+| `build_start` | notice | none | `action` (`build` or `run`); for `build`, `requested` (`full` or `changes`), `changed`, `removed` (counts of changed and removed files); for `run`, `run_workflow` |
+| `build_scope` | notice | "Building everything: ...", "No changes detected, ..." or none | `scope`: `full`, `changes` or `nothing`; `reason` for `full`; for `changes`, `sources`, `content`, `removed_sources`, `removed_content` (counts) |
+| `build_end` | notice | none | `status` (`ok` or `failed`), `full`, `pages` (written), `removed`, `duration_ms`; when it failed, `error` and `failures`, a list of `{step, page, error}` |
+| `workflow_start` | notice | "Workflow: ..." | `name` (the workflow's, as the last element of `workflow`), `depth` |
+| `workflow_end` | notice | none | `status` (`ok`, `skipped` or `failed`), `duration_ms`; `reason` when skipped (`condition not met`, `no page affected`) |
+| `step_start` | notice | "Running module: ...", "Running command: ...", "Running script: ..." | `kind` (`module`, `command` or `script`) and the module, command or script under that name |
+| `step_end` | notice | none | `status` (`ok`, `failed`, or `continued` for a failure that `on_failure: continue` let pass), `duration_ms`; `error` when it failed or continued |
+| `step_result` | notice | "Post-processed ..." or none | `module`, and for `yaml` `files` and `changes_only`, `markdown` `values` (converted), `liquid` and `mustache` `pages` and `failed`, `copy` `files` and `removed`, `postprocess` `pages`, `changed` and `failed` |
+| `pages_written`, `files_copied` | notice | none | `pages` or `files`, `failed`, `mode` (`overwrite` or `rename`), `duration_ms` |
+| `cache_load` | notice, debug | "Continuing from the cached context ...", "Ignoring the cached context: ...", or none | `status` (`loaded`, `ignored`, `missing`, `off`); `reason` when ignored; `build_id` when loaded |
+| `cache_save` | debug | "Saved the context cache in ..." | `file`, `build_id`, `duration_ms` |
+| `build_id_changed` | notice | "The output directory is no longer as ..." | `build_id`, the one this site had |
+
+The start and end entries balance, also when a step or workflow fails, and the
+end has the same `workflow` and `step` as its start. The step's entries are
+logged inside it, so `step` is its label there; `workflow_start` and
+`workflow_end` are inside their workflow.
+
+No value is named `time`, `level`, `thread`, `workflow`, `step`, `message`,
+`label` or `origin`, and no call names two values the same: the compiler
+refuses both, since `acc --log-format json` writes an entry's own fields under
+those names and its values next to them, on one line
+([builds.md](builds.md#the-log-as-json-lines)).
+
+Other entries name their values with the same keys throughout:
+
+| Key | What |
+|---|---|
+| `file` | A file as the message names it: a content file below the content directory, an asset below the source directory, or a path |
+| `template` | A template, below the source directory |
+| `page` | An output page, below the destination |
+| `output` | An output file that is not a page, such as a removed asset |
+| `outputs`, `templates` | Lists of pages, of templates (removed ones) |
+| `changed_files`, `removed_files` | Lists of paths a watcher reported |
+| `pages`, `files`, `removed`, `changed`, `failed`, `values` | Counts |
+| `duration_ms` | Wall time, in milliseconds |
+| `error` | The message of what went wrong |
+| `reason` | Why something was skipped or done in full |
+| `status` | How something ended |
+| `module`, `command`, `script`, `engine`, `directory` | What the names say; `command` is always a shell command |
+| `name`, `run_workflow` | A workflow: one the entry is about, or the one `acc run` was asked for |
+| `line`, `stream` | A line of a command's output (`stream` is `combined`: stdout and stderr are read as one), or of a script's console (`source: console`) |
+| `port`, `path`, `tab`, `status_code` | For `acc dev` |
 
 ## Threads
 

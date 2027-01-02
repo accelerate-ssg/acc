@@ -64,13 +64,13 @@ proc as_set(arena: Arena, id: NodeId): HashSet[string] =
   of nkArray:
     for element in arrItems(arena, id):
       if arena.kind(element) in {nkObject, nkArray}:
-        warn "Ignoring a non scalar value in a comparison: ", $arena.toJson(element)
+        warn "Ignoring a non scalar value in a comparison: ", value = $arena.toJson(element)
       else:
         let text = normalize(arena, element)
         if text.len > 0:
           result.incl(text)
   of nkObject:
-    warn "An object cannot be compared: ", $arena.toJson(id)
+    warn "An object cannot be compared: ", value = $arena.toJson(id)
   of nkNull:
     discard
   else:
@@ -142,8 +142,8 @@ proc names_for(arena: Arena, element: NodeId, default_name: string,
         result.add(text)
   else:
     if selector.flatten:
-      warn "'", selector.attribute.join("."), "[]' expected a list but found ",
-        $arena.toJson(value), ", naming it as a single value."
+      warn "'", attribute = selector.attribute.join("."), "[]' expected a list but found ",
+        value = $arena.toJson(value), ", naming it as a single value."
 
     let text = normalize(arena, value)
     if text.len > 0:
@@ -304,8 +304,8 @@ proc calculate_render_state_items_for*(
         (found, entries) = source_entries(store.arena, frame, store.root, binding)
 
       if not found:
-        warn "Skipping '", source_path, "': no collection '",
-          binding.collection.join("."), "' to expand."
+        warn "Skipping '", `template` = source_path, "': no collection '",
+          collection = binding.collection.join("."), "' to expand."
         continue
 
       for name, elements in group_elements(store.arena, frame, binding, entries, source_path):

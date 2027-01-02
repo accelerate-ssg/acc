@@ -53,7 +53,7 @@ proc run_command*(command: string, setup = CommandSetup()): int =
   process.inputStream.close()
   var text = ""
   while process.outputStream.readLine(text):
-    info text
+    info line = text, {stream: "combined"}
   process.waitForExit()
 
 proc command_output*(command: string, setup = CommandSetup()):

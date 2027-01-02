@@ -135,7 +135,8 @@ proc pass_on*(request: Request, forward: Forward) {.async.} =
   ## followed.
   let missing = forward.unset
   if missing.len > 0:
-    warn "Not forwarding ", request.url.path, ": set ", missing.join(", ")
+    warn "Not forwarding ", path = request.url.path, ": set ", missing.join(", "),
+      {variables: missing}
     await request.respond(Http502, "Not forwarded: set " & missing.join(", ") &
       " for the requests acc dev forwards from " & forward.describe & ".\n",
       newHttpHeaders({"content-type": "text/plain; charset=utf-8"}))
@@ -170,9 +171,11 @@ proc pass_on*(request: Request, forward: Forward) {.async.} =
     # The length of what a GET would return, where the body sent is empty.
     if request.reqMethod == HttpHead and response.headers.hasKey("content-length"):
       answer["content-length"] = response.headers["content-length"]
-    debug "Forwarded ", request.reqMethod, " ", request.url.path, ": ", code
+    debug "Forwarded ", http_method = $request.reqMethod, " ", path = request.url.path,
+      ": ", code, {status_code: code.int}
   except CatchableError as e:
-    warn "Cannot forward ", request.url.path, " to ", $forward.to, ": ", e.msg
+    warn "Cannot forward ", path = request.url.path, " to ", to = $forward.to,
+      ": ", error = e.msg
     body = "Could not reach " & $forward.to & ": " & e.msg & "\n"
     answer = newHttpHeaders({"content-type": "text/plain; charset=utf-8"})
   finally:

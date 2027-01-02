@@ -11,6 +11,7 @@
 ## Markdown back.
 
 import std/[json, strutils]
+import ../../logger
 import ../../state as state_module
 import ../../config
 import markdown
@@ -61,6 +62,7 @@ proc run*(step: Step, state: state_module.State) =
   # it replaced, so the Markdown stays readable behind it (`converted_from`).
   let origin = ctx.arena.registerOrigin(sfComputed, converter_name)
   ctx.arena.pushOrigin(origin)
+  var converted = 0
   try:
     for slot in slots:
       let (container, node) = ctx.arena.resolve(ctx.root, slot.segments)
@@ -73,5 +75,7 @@ proc run*(step: Step, state: state_module.State) =
         ctx.arena.objSet(container, slot.segments[^1].key, html)
       # Converted once: no later step converts it again.
       ctx.value_tests.converted(slot.segments)
+      inc converted
   finally:
     ctx.arena.popOrigin()
+  notice {event: "step_result", module: "markdown", values: converted}

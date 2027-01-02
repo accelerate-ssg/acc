@@ -88,11 +88,11 @@ proc broadcast_reload() {.gcsafe.} =
     var open: seq[tuple[id: string, socket: WebSocket]] = @[]
     for client in clients:
       if client.socket.ready_state == Open:
-        debug "Sending reload to tab ", client.id
+        debug "Sending reload to tab ", tab = client.id
         async_check client.socket.send("reload")
         open.add(client)
       else:
-        debug "Dropping closed tab ", client.id
+        debug "Dropping closed tab ", tab = client.id
     clients = open
 
 proc process_websocket(request: Request) {.async.} =
@@ -107,7 +107,7 @@ proc process_websocket(request: Request) {.async.} =
 
   try:
     var socket = await new_web_socket(request)
-    debug "Tab connected: ", id
+    debug "Tab connected: ", tab = id
     {.cast(gcsafe).}:
       clients.add((id, socket))
     await socket.send("connect")
@@ -121,7 +121,7 @@ proc process_websocket(request: Request) {.async.} =
         if clients[i].id == id:
           clients.delete(i)
           break
-    debug "Tab disconnected: ", id
+    debug "Tab disconnected: ", tab = id
     set_parsing_context(old_parsing_context)
 
 proc context_as_json(): string {.gcsafe.} =
@@ -196,13 +196,13 @@ proc process_request( request: Request, root_dir: string, source_root: string ) 
     path = local_path
     existing_file = fileExists(path)
     if existing_file:
-      debug "Serving: ", path
+      debug "Serving: ", file = path
       break
 
   # One line per request, not one per candidate: there are four candidates,
   # so a single probe used to log four warnings.
   if refused and not existing_file:
-    warn "Refusing path outside the served roots: ", request_path
+    warn "Refusing path outside the served roots: ", path = request_path
 
   if about_context:
     headers["content-type"] = "application/json; charset=utf-8"
@@ -232,7 +232,7 @@ proc process_request( request: Request, root_dir: string, source_root: string ) 
       else: # No doctype, so the document is in quirks mode regardless
         content = script & content
   else:
-    debug "Not found: ", request_path
+    debug "Not found: ", path = request_path
     let
       file_tree = html_tree_from_dir(root_dir)
 
@@ -258,13 +258,14 @@ proc read_forwards(site: Site): seq[Forward] =
   try:
     result = read_forwards(site.config.genericConfig)
   except ForwardError as e:
-    error e.msg
+    error e.msg, {error: e.msg}
     quit(1)
   for forward in result:
-    info "Forwarding ", forward.describe
+    info "Forwarding ", forward = forward.describe
     let missing = forward.unset
     if missing.len > 0:
-      warn "Set ", missing.join(", "), " to forward ", forward.describe,
+      warn "Set ", missing.join(", "), " to forward ", forward = forward.describe,
+        {variables: missing},
         "; until then its requests are answered with 502."
 
 proc rebuild(changed, removed: seq[string]) {.gcsafe.} =
@@ -276,7 +277,7 @@ proc rebuild(changed, removed: seq[string]) {.gcsafe.} =
 
     let built = site.build(changed, removed)
     if built.failed:
-      error "Rebuild failed: ", built.message
+      error "Rebuild failed: ", error = built.message
       error "Serving the previous build; fix the error and save to rebuild."
     else:
       broadcast_reload()
@@ -327,7 +328,8 @@ proc watch_for_changes(channel: ptr Channel[Event]) {.async.} =
     if changed.len == 0 and removed.len == 0:
       continue
 
-    debug "Change detected: ", (changed.toSeq & removed.toSeq).join(", ")
+    debug "Change detected: ", (changed.toSeq & removed.toSeq).join(", "),
+      {changed_files: changed.toSeq, removed_files: removed.toSeq}
     rebuild(changed.toSeq, removed.toSeq)
 
 proc accept_requests( server: AsyncHttpServer,
@@ -355,7 +357,8 @@ proc bind_port( server: AsyncHttpServer, requested: Option[int] ): Port =
     try:
       server.listen(Port(candidate))
       if candidate != first:
-        info "Port ", first, " is taken; serving on ", candidate, " instead."
+        info "Port ", requested_port = first, " is taken; serving on ",
+          port = candidate, " instead."
       return Port(candidate)
     except OSError as e:
       # listen opens its socket before binding it, so a failed attempt
@@ -366,14 +369,14 @@ proc bind_port( server: AsyncHttpServer, requested: Option[int] ): Port =
       let in_use = when defined(windows): WSAEADDRINUSE.int32
                    else: EADDRINUSE.int32
       if e.errorCode != in_use:
-        error "Cannot listen on port ", candidate, ": ", e.msg
+        error "Cannot listen on port ", port = candidate, ": ", error = e.msg
         quit(1)
 
   if requested.isSome:
-    error "Port ", first, " is already in use. Omit --port to take the ",
+    error "Port ", port = first, " is already in use. Omit --port to take the ",
       "first free one."
   else:
-    error "No free port between ", first, " and ", last,
+    error "No free port between ", first = first, " and ", last = last,
       ". Pass --port to choose one."
   quit(1)
 
@@ -399,7 +402,7 @@ proc dev_server*( served: Site, port: Option[int] ) =
     banner = "Starting development server at http://0.0.0.0:" & $bound_port.int
     rule = "═".repeat(banner.len + 4)
   info "╔" & rule & "╗"
-  info "║  " & banner & "  ║"
+  info "║  " & banner & "  ║", {port: bound_port.int}
   info "╚" & rule & "╝"
 
   # A broken template must not keep the dev server from starting: serve
@@ -408,7 +411,7 @@ proc dev_server*( served: Site, port: Option[int] ) =
   # as every later one.
   let built = site.build()
   if built.failed:
-    error "Initial build failed: ", built.message
+    error "Initial build failed: ", error = built.message
     error "Serving what rendered; fix the error and save to rebuild."
   else:
     report_overlaps()

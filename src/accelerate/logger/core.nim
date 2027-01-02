@@ -28,7 +28,7 @@ proc log*(level: LogLevel, message: string, metadata: JsonNode = newJObject()) =
   if logger != nil:
     keep(LogEntry(level: level, label: default_labels[level], message: message,
                   timestamp: getTime(), context: parsing_context,
-                  metadata: metadata))
+                  metadata: metadata, has_text: true))
 
 proc startSection*(name: string) =
   if logger == nil: return

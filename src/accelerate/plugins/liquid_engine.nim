@@ -47,7 +47,9 @@ proc run(step: Step, state: State) =
   # A page that fails to render is logged and skipped so the rest of the
   # site still builds; the failures surface as one error at the end of
   # the step, so a build still fails overall.
-  var failed: seq[string] = @[]
+  var
+    failed: seq[string] = @[]
+    rendered = 0
 
   state.ensure_render_filter(step)
   # Each partial is compiled once for all the pages of the step.
@@ -80,18 +82,21 @@ proc run(step: Step, state: State) =
           compiled[render_item.source_path].render(
             state.context.arena, state.context.root, overlays, partials,
             partial_cache, used))
+        inc rendered
         var keys: seq[string]
         for name in used[]: keys.add("@liquid:" & name)
         state.context.use_partials(keys)
       except CatchableError as e:
-        error "Failed rendering ", render_item.source_path, " -> ",
-          render_item.output_path, ": ", e.msg
+        error "Failed rendering ", `template` = render_item.source_path, " -> ",
+          page = render_item.output_path, ": ", error = e.msg
         failed.add(render_item.output_path)
         state.failures.add(BuildFailure(step: step.stepLabel,
           page: render_item.output_path, message: e.msg))
       finally:
         state.context.untrack()
 
+  notice {event: "step_result", module: "liquid", pages: rendered,
+          failed: failed.len}
   if failed.len > 0:
     raise newException(ValueError, $failed.len & " page(s) failed to render: " &
       failed.join(", "))

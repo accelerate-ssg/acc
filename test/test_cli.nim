@@ -1,7 +1,20 @@
-import unittest, os, strutils
+import unittest, os, osproc, strutils
 
 import accelerate/config
 from acc/cli import parse_command_line, overrides
+
+# Run as `test_cli parse <arguments>`, the program only parses them, for the
+# tests of what is refused: a refusal ends the process.
+if paramCount() > 0 and paramStr(1) == "parse":
+  let command = parse_command_line(commandLineParams()[1 .. ^1])
+  stdout.write command.log_format
+  quit(0)
+
+proc parsed_apart(arguments: string): tuple[output: string, code: int] =
+  ## What parsing `arguments` in a process of its own writes, and its exit code.
+  let (output, code) = execCmdEx(quoteShell(getAppFilename()) & " parse " &
+                                 arguments & " 2>&1")
+  (output.strip, code)
 
 proc os_path(path: string): string =
   ## A path written with `/`, as the OS writes it: with \ on Windows.
@@ -213,3 +226,33 @@ suite "Workflow predicates":
     let wf = Workflow(name: "empty")
     check not wf.isLeaf
     check not wf.isComposition
+
+suite "--log-format":
+
+  test "is text unless it is given":
+    check parse_command_line(@["build"]).log_format == "text"
+    check parse_command_line(@["dev"]).log_format == "text"
+
+  test "is json for build and run":
+    check parse_command_line(@["build", "--log-format", "json"]).log_format == "json"
+    check parse_command_line(@["run", "posts", "--log-format=json"]).log_format == "json"
+    check parse_command_line(@["build", "--log-format", "text"]).log_format == "text"
+
+  test "json is refused for the other commands":
+    for action in ["dev", "clean", "init"]:
+      let (output, code) = parsed_apart(action & " --log-format json")
+      check code == 1
+      check "for `acc build` and `acc run` only" in output
+
+  test "json is refused with --show-me":
+    let (output, code) = parsed_apart("build --log-format json --show-me config")
+    check code == 1
+    check "cannot be combined with --show-me" in output
+
+  test "an unknown format is refused":
+    let (output, code) = parsed_apart("build --log-format yaml")
+    check code == 1
+    check "Invalid --log-format yaml: expected text or json" in output
+
+  test "what is not refused goes on":
+    check parsed_apart("build --log-format json") == ("json", 0)

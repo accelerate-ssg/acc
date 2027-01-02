@@ -28,14 +28,14 @@ proc init_blacklist*(
       relative_destination_path = destination_directory.relative_to( source_directory )
 
     if relative_destination_path != "." and destination_directory.dir_exists():
-      debug "Adding " & relative_destination_path & "/* to blacklist"
+      debug "Adding ", directory = relative_destination_path, "/* to blacklist"
       result.add( glob( relative_destination_path & "/**/*" ))
 
   if config_is_child_of_source:
     let
       relative_config_path = config_directory.relative_to( source_directory )
     if relative_config_path != "." and config_directory.dir_exists():
-      debug "Adding " & relative_config_path & "/* to blacklist"
+      debug "Adding ", directory = relative_config_path, "/* to blacklist"
       result.add( glob( relative_config_path & "/**/*" ))
 
   result.add( glob( relative_accelerate_directory & "/**/*" ))
@@ -93,7 +93,7 @@ proc init_partial_globs*( cfg: Config ): seq[ Glob ] =
         let relative_path = directory.relative_to( cfg.directories.src )
 
         if relative_path != ".":
-          debug "Adding " & relative_path & "/* to the partial directories"
+          debug "Adding ", directory = relative_path, "/* to the partial directories"
           result.add( glob( relative_path & "/**/*" ))
 
 
