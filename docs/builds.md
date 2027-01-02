@@ -442,6 +442,13 @@ a way nothing can catch: a segmentation fault, `abort` or SIGKILL. The last
 `step_start` without a `step_end` says where it was. A command step that was
 running when acc was stopped is not stopped with it.
 
+**The last line may be incomplete.** Every line is written whole and ends
+with a newline, but a process killed in the middle of a write, which a long
+line makes possible, can leave a last line without one that may not parse as
+JSON. A consumer has to handle that line without discarding it, for example
+by keeping its text as it is beside the parsed records. Such a log has no
+`end`, so the run counts as one that did not finish.
+
 On Windows acc catches no signals: a build stopped there, by Ctrl-C or by
 another process, writes no `end`.
 
